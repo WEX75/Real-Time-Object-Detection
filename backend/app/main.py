@@ -22,34 +22,34 @@ from pydantic import BaseModel, ValidationError
 
 from .clock import Clock, SystemClock
 from .database import (
-    Database,
-    IncidentRepository,
-    RuleRepository,
-    SettingsRepository,
-    UnknownZoneError,
-    ZoneRepository,
+ Database,
+ IncidentRepository,
+ RuleRepository,
+ SettingsRepository,
+ UnknownZoneError,
+ ZoneRepository,
 )
 from .events import EventBus, InProcessEventBus
 from .incidents import (
-    DEFAULT_COOLDOWN_SECONDS,
-    DEFAULT_ESCALATION_SECONDS,
-    DEFAULT_SNOOZE_SECONDS,
-    INCIDENTS_TOPIC,
-    IncidentManager,
+ DEFAULT_COOLDOWN_SECONDS,
+ DEFAULT_ESCALATION_SECONDS,
+ DEFAULT_SNOOZE_SECONDS,
+ INCIDENTS_TOPIC,
+ IncidentManager,
 )
 from .notify import Notifier, TelegramNotifier, attach_incident_notifier, create_notifier
 from .schedule import ArmingController
 from .schemas import (
-    ArmingConfig,
-    ArmingState,
-    Incident,
-    Rule,
-    RuleIn,
-    RuleType,
-    Severity,
-    SourceConfig,
-    Zone,
-    ZoneIn,
+ ArmingConfig,
+ ArmingState,
+ Incident,
+ Rule,
+ RuleIn,
+ RuleType,
+ Severity,
+ SourceConfig,
+ Zone,
+ ZoneIn,
 )
 from .security import DEFAULT_CAMERA_OFFLINE_SECONDS, SecurityEngine
 from .snapshots import SnapshotStore
@@ -62,526 +62,523 @@ DEFAULT_DB_PATH = "vigilo.db"
 
 
 class RulePatch(BaseModel):
-    """Partial update of a rule."""
+ """Partial update of a rule."""
 
-    zone_id: str | None = None
-    type: RuleType | None = None
-    seconds: float | None = None
-    min_people: int | None = None
-    entries: int | None = None
-    window_seconds: float | None = None
-    severity: Severity | None = None
-    enabled: bool | None = None
+ zone_id: str | None = None
+ type: RuleType | None = None
+ seconds: float | None = None
+ min_people: int | None = None
+ entries: int | None = None
+ window_seconds: float | None = None
+ severity: Severity | None = None
+ enabled: bool | None = None
 
 
 @dataclass
 class RuntimeStats:
-    fps: float = 0.0
-    people: int = 0
-    latest_jpeg: bytes | None = None
+ fps: float = 0.0
+ people: int = 0
+ latest_jpeg: bytes | None = None
 
 
 class PipelineRunner:
-    """Runs video capture -> person tracking -> security rules -> incident handling in a background thread."""
+ """Runs video capture -> person tracking -> security rules -> incident handling in a background thread."""
 
-    def __init__(
-        self,
-        *,
-        db: Database,
-        zones: ZoneRepository,
-        rules: RuleRepository,
-        settings: SettingsRepository,
-        incidents_repo: IncidentRepository,
-        arming: ArmingController,
-        engine: SecurityEngine,
-        incidents: IncidentManager,
-        snapshots: SnapshotStore,
-        bus: EventBus,
-        clock: Clock,
-        source: VideoSource | None = None,
-        tracker: Tracker | None = None,
-        source_factory: Callable[[SourceConfig], VideoSource] = create_video_source,
-        tracker_factory: Callable[[], Tracker] = PersonTracker,
-        poll_interval: float = 0.03,
-    ) -> None:
-        self.db = db
-        self.zones = zones
-        self.rules = rules
-        self.settings = settings
-        self.incidents_repo = incidents_repo
-        self.arming = arming
-        self.engine = engine
-        self.incidents = incidents
-        self.snapshots = snapshots
-        self.bus = bus
-        self.clock = clock
+ def __init__(
+     self,
+     *,
+     db: Database,
+     zones: ZoneRepository,
+     rules: RuleRepository,
+     settings: SettingsRepository,
+     incidents_repo: IncidentRepository,
+     arming: ArmingController,
+     engine: SecurityEngine,
+     incidents: IncidentManager,
+     snapshots: SnapshotStore,
+     bus: EventBus,
+     clock: Clock,
+     source: VideoSource | None = None,
+     tracker: Tracker | None = None,
+     source_factory: Callable[[SourceConfig], VideoSource] = create_video_source,
+     tracker_factory: Callable[[], Tracker] = PersonTracker,
+     poll_interval: float = 0.03,
+ ) -> None:
+     self.db = db
+     self.zones = zones
+     self.rules = rules
+     self.settings = settings
+     self.incidents_repo = incidents_repo
+     self.arming = arming
+     self.engine = engine
+     self.incidents = incidents
+     self.snapshots = snapshots
+     self.bus = bus
+     self.clock = clock
 
-        self._source_factory = source_factory
-        self._tracker_factory = tracker_factory
-        self._poll_interval = poll_interval
+     self._source_factory = source_factory
+     self._tracker_factory = tracker_factory
+     self._poll_interval = poll_interval
 
-        self._lock = threading.RLock()
-        self._source: VideoSource | None = source
-        self._tracker: Tracker | None = tracker
-        self._stats = RuntimeStats()
-        self._last_cleanup_at: float | None = None
+     self._lock = threading.RLock()
+     self._source: VideoSource | None = source
+     self._tracker: Tracker | None = tracker
+     self._stats = RuntimeStats()
+     self._last_cleanup_at: float | None = None
 
-        self._stop_event = threading.Event()
-        self._thread: threading.Thread | None = None
+     self._stop_event = threading.Event()
+     self._thread: threading.Thread | None = None
 
-    @property
-    def tracker_name(self) -> str:
-        with self._lock:
-            if self._tracker is not None:
-                return self._tracker.name
-        return "yolo11n-bytetrack"
+ @property
+ def tracker_name(self) -> str:
+     with self._lock:
+         if self._tracker is not None:
+             return self._tracker.name
+     return "yolo11n-bytetrack"
 
-    def get_source_config(self) -> SourceConfig | None:
-        saved = self.settings.get_source()
-        if saved is not None:
-            return saved
-        with self._lock:
-            if self._source is not None and self._source.kind in ("rtsp", "file", "device"):
-                return SourceConfig(kind=self._source.kind, uri=self._source.uri)  # type: ignore[arg-type]
-        return None
+ def get_source_config(self) -> SourceConfig | None:
+     saved = self.settings.get_source()
+     if saved is not None:
+         return saved
+     with self._lock:
+         if self._source is not None and self._source.kind in ("rtsp", "file", "device"):
+             return SourceConfig(kind=self._source.kind, uri=self._source.uri)  # type: ignore[arg-type]
+     return None
 
-    def set_source(self, config: SourceConfig) -> SourceConfig:
-        new_source = self._source_factory(config)
-        with self._lock:
-            old_source = self._source
-            self._source = new_source
-        if old_source is not None:
-            old_source.close()
-        self.settings.set_source(config)
-        return config
+ def set_source(self, config: SourceConfig) -> SourceConfig:
+     new_source = self._source_factory(config)
+     with self._lock:
+         old_source = self._source
+         self._source = new_source
+     if old_source is not None:
+         old_source.close()
+     self.settings.set_source(config)
+     return config
 
-    def reload_engine(self) -> None:
-        self.engine.configure(self.zones.list_all(), self.rules.list_all())
+ def reload_engine(self) -> None:
+     self.engine.configure(self.zones.list_all(), self.rules.list_all())
 
-    def get_stats(self) -> RuntimeStats:
-        with self._lock:
-            return RuntimeStats(
-                fps=self._stats.fps,
-                people=self._stats.people,
-                latest_jpeg=self._stats.latest_jpeg,
-            )
+ def get_stats(self) -> RuntimeStats:
+     with self._lock:
+         return RuntimeStats(
+             fps=self._stats.fps,
+             people=self._stats.people,
+             latest_jpeg=self._stats.latest_jpeg,
+         )
 
-    def _ensure_tracker(self) -> Tracker:
-        with self._lock:
-            if self._tracker is None:
-                self._tracker = self._tracker_factory()
-            return self._tracker
+ def _ensure_tracker(self) -> Tracker:
+     with self._lock:
+         if self._tracker is None:
+             self._tracker = self._tracker_factory()
+         return self._tracker
 
-    def step_once(self) -> bool:
-        """Process a single frame if a source is active. Returns True if a frame was processed."""
-        now = self.clock.now()
-        armed = self.arming.is_armed(now)
+ def step_once(self) -> bool:
+     """Process a single frame if a source is active. Returns True if a frame was processed."""
+     now = self.clock.now()
+     armed = self.arming.is_armed(now)
 
-        if self._last_cleanup_at is None or now - self._last_cleanup_at >= 3600.0:
-            self.snapshots.cleanup(now)
-            self._last_cleanup_at = now
+     if self._last_cleanup_at is None or now - self._last_cleanup_at >= 3600.0:
+         self.snapshots.cleanup(now)
+         self._last_cleanup_at = now
 
-        with self._lock:
-            source = self._source
+     with self._lock:
+         source = self._source
 
-        if source is None:
-            self.incidents.check_escalations(now)
-            return False
+     if source is None:
+         self.incidents.check_escalations(now)
+         return False
 
-        frame = source.read()
-        if frame is None:
-            offline_hit = self.engine.check_camera_offline(now, armed=armed)
-            if offline_hit is not None:
-                self.incidents.handle_hit(offline_hit, now, frame=None)
-            self.incidents.check_escalations(now)
-            return False
+     frame = source.read()
+     if frame is None:
+         offline_hit = self.engine.check_camera_offline(now, armed=armed)
+         if offline_hit is not None:
+             self.incidents.handle_hit(offline_hit, now, frame=None)
+         self.incidents.check_escalations(now)
+         return False
 
-        start_t = time.perf_counter()
-        tracker = self._ensure_tracker()
-        boxed = letterbox_640x480(frame)
-        tracks = tracker.track(boxed)
-        annotated = annotate_frame(boxed, tracks)
-        jpeg = encode_jpeg(annotated)
-        elapsed = max(1e-6, time.perf_counter() - start_t)
+     start_t = time.perf_counter()
+     tracker = self._ensure_tracker()
+     boxed = letterbox_640x480(frame)
+     tracks = tracker.track(boxed)
+     annotated = annotate_frame(boxed, tracks)
+     jpeg = encode_jpeg(annotated)
+     elapsed = max(1e-6, time.perf_counter() - start_t)
 
-        people_count = sum(1 for t in tracks if t.label.strip().lower() == "person")
-        with self._lock:
-            inst_fps = min(60.0, 1.0 / elapsed)
-            self._stats.fps = round(inst_fps if self._stats.fps == 0.0 else (0.8 * self._stats.fps + 0.2 * inst_fps), 1)
-            self._stats.people = people_count
-            self._stats.latest_jpeg = jpeg
+     people_count = sum(1 for t in tracks if t.label.strip().lower() == "person")
+     with self._lock:
+         inst_fps = min(60.0, 1.0 / elapsed)
+         self._stats.fps = round(inst_fps if self._stats.fps == 0.0 else (0.8 * self._stats.fps + 0.2 * inst_fps), 1)
+         self._stats.people = people_count
+         self._stats.latest_jpeg = jpeg
 
-        hits = self.engine.update(tracks, now, armed=armed)
-        for hit in hits:
-            self.incidents.handle_hit(hit, now, frame=jpeg)
+     hits = self.engine.update(tracks, now, armed=armed)
+     for hit in hits:
+         self.incidents.handle_hit(hit, now, frame=jpeg)
 
-        self.incidents.check_escalations(now)
-        return True
+     self.incidents.check_escalations(now)
+     return True
 
-    def _run_loop(self) -> None:
-        while not self._stop_event.is_set():
-            try:
-                processed = self.step_once()
-            except Exception:
-                logger.exception("pipeline step failed")
-                processed = False
-            wait_time = 0.005 if processed else self._poll_interval
-            self._stop_event.wait(wait_time)
+ def _run_loop(self) -> None:
+     while not self._stop_event.is_set():
+         try:
+             processed = self.step_once()
+         except Exception:
+             logger.exception("pipeline step failed")
+             processed = False
+         wait_time = 0.005 if processed else self._poll_interval
+         self._stop_event.wait(wait_time)
 
-    def start(self) -> None:
-        if self._thread is not None and self._thread.is_alive():
-            return
-        self._stop_event.clear()
-        self._thread = threading.Thread(target=self._run_loop, name="vigilo-pipeline", daemon=True)
-        self._thread.start()
+ def start(self) -> None:
+     if self._thread is not None and self._thread.is_alive():
+         return
+     self._stop_event.clear()
+     self._thread = threading.Thread(target=self._run_loop, name="vigilo-pipeline", daemon=True)
+     self._thread.start()
 
-    def stop(self) -> None:
-        self._stop_event.set()
-        if self._thread is not None:
-            self._thread.join(timeout=2.0)
-            self._thread = None
-        with self._lock:
-            if self._source is not None:
-                self._source.close()
-                self._source = None
+ def stop(self) -> None:
+     self._stop_event.set()
+     if self._thread is not None:
+         self._thread.join(timeout=2.0)
+         self._thread = None
+     with self._lock:
+         if self._source is not None:
+             self._source.close()
+             self._source = None
 
 
 def _pipeline(request: Request) -> PipelineRunner:
-    return request.app.state.pipeline
+ return request.app.state.pipeline
 
 
 def _placeholder_jpeg() -> bytes:
-    blank = np.zeros((FRAME_HEIGHT, FRAME_WIDTH, 3), dtype=np.uint8)
-    return encode_jpeg(blank)
+ blank = np.zeros((FRAME_HEIGHT, FRAME_WIDTH, 3), dtype=np.uint8)
+ return encode_jpeg(blank)
 
 
 def create_app(
-    *,
-    source: VideoSource | None = None,
-    tracker: Tracker | None = None,
-    db_path: str | Path | None = None,
-    clock: Clock | None = None,
-    notifier: Notifier | None = None,
-    snapshot_dir: str | Path | None = None,
-    retention_days: float | None = None,
-    offline_seconds: float = DEFAULT_CAMERA_OFFLINE_SECONDS,
-    cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS,
-    snooze_seconds: float = DEFAULT_SNOOZE_SECONDS,
-    escalation_seconds: float = DEFAULT_ESCALATION_SECONDS,
-    source_factory: Callable[[SourceConfig], VideoSource] = create_video_source,
-    tracker_factory: Callable[[], Tracker] = PersonTracker,
-    auto_start: bool = True,
+ *,
+ source: VideoSource | None = None,
+ tracker: Tracker | None = None,
+ db_path: str | Path | None = None,
+ clock: Clock | None = None,
+ notifier: Notifier | None = None,
+ snapshot_dir: str | Path | None = None,
+ retention_days: float | None = None,
+ offline_seconds: float = DEFAULT_CAMERA_OFFLINE_SECONDS,
+ cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS,
+ snooze_seconds: float = DEFAULT_SNOOZE_SECONDS,
+ escalation_seconds: float = DEFAULT_ESCALATION_SECONDS,
+ source_factory: Callable[[SourceConfig], VideoSource] = create_video_source,
+ tracker_factory: Callable[[], Tracker] = PersonTracker,
+ auto_start: bool = True,
 ) -> FastAPI:
-    @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        resolved_clock = clock or SystemClock()
-        db = Database(db_path or os.environ.get("DATABASE_PATH", DEFAULT_DB_PATH))
-        zones = ZoneRepository(db)
-        rules = RuleRepository(db)
-        settings = SettingsRepository(db)
-        incidents_repo = IncidentRepository(db)
+ @asynccontextmanager
+ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+     resolved_clock = clock or SystemClock()
+     db = Database(db_path or os.environ.get("DATABASE_PATH", DEFAULT_DB_PATH))
+     zones = ZoneRepository(db)
+     rules = RuleRepository(db)
+     settings = SettingsRepository(db)
+     incidents_repo = IncidentRepository(db)
 
-        arming = ArmingController(settings.get_arming())
-        engine = SecurityEngine(zones.list_all(), rules.list_all(), offline_seconds=offline_seconds)
-        bus = InProcessEventBus()
-        snapshots = SnapshotStore(directory=snapshot_dir, retention_days=retention_days)
-        incidents_mgr = IncidentManager(
-            incidents_repo,
-            bus=bus,
-            snapshots=snapshots,
-            cooldown_seconds=cooldown_seconds,
-            snooze_seconds=snooze_seconds,
-            escalation_seconds=escalation_seconds,
-        )
+     arming = ArmingController(settings.get_arming())
+     engine = SecurityEngine(zones.list_all(), rules.list_all(), offline_seconds=offline_seconds)
+     bus = InProcessEventBus()
+     snapshots = SnapshotStore(directory=snapshot_dir, retention_days=retention_days)
+     incidents_mgr = IncidentManager(
+         incidents_repo,
+         bus=bus,
+         snapshots=snapshots,
+         cooldown_seconds=cooldown_seconds,
+         snooze_seconds=snooze_seconds,
+         escalation_seconds=escalation_seconds,
+     )
 
-        active_source = source
-        if active_source is None:
-            saved_source = settings.get_source()
-            if saved_source is not None:
-                try:
-                    active_source = source_factory(saved_source)
-                except Exception:
-                    logger.exception("failed to open saved video source %s", saved_source)
+     active_source = source
+     if active_source is None:
+         saved_source = settings.get_source()
+         if saved_source is not None:
+             try:
+                 active_source = source_factory(saved_source)
+             except Exception:
+                 logger.exception("failed to open saved video source %s", saved_source)
 
-        def handle_telegram_action(action: str, incident_id: int) -> None:
-            now = resolved_clock.now()
-            if action == "ack":
-                incidents_mgr.acknowledge(incident_id, now)
-            elif action == "false_alarm":
-                incidents_mgr.mark_false_alarm(incident_id, now)
-            elif action == "snooze":
-                incidents_mgr.snooze(incident_id, now)
+     def handle_telegram_action(action: str, incident_id: int) -> None:
+         now = resolved_clock.now()
+         if action == "ack":
+             incidents_mgr.acknowledge(incident_id, now)
+         elif action == "false_alarm":
+             incidents_mgr.mark_false_alarm(incident_id, now)
+         elif action == "snooze":
+             incidents_mgr.snooze(incident_id, now)
 
-        active_notifier = notifier if notifier is not None else create_notifier(on_action=handle_telegram_action)
-        if isinstance(active_notifier, TelegramNotifier):
-            active_notifier.set_action_handler(handle_telegram_action)
+     active_notifier = notifier if notifier is not None else create_notifier(on_action=handle_telegram_action)
+     if isinstance(active_notifier, TelegramNotifier):
+         active_notifier.set_action_handler(handle_telegram_action)
 
-        detach_notifier = attach_incident_notifier(
-            bus,
-            active_notifier,
-            snapshots=snapshots,
-            repo=incidents_repo,
-            async_delivery=(notifier is None),
-        )
-        active_notifier.start()
+     detach_notifier = attach_incident_notifier(
+         bus,
+         active_notifier,
+         snapshots=snapshots,
+         repo=incidents_repo,
+         async_delivery=(notifier is None),
+     )
+     active_notifier.start()
 
-        pipeline = PipelineRunner(
-            db=db,
-            zones=zones,
-            rules=rules,
-            settings=settings,
-            incidents_repo=incidents_repo,
-            arming=arming,
-            engine=engine,
-            incidents=incidents_mgr,
-            snapshots=snapshots,
-            bus=bus,
-            clock=resolved_clock,
-            source=active_source,
-            tracker=tracker,
-            source_factory=source_factory,
-            tracker_factory=tracker_factory,
-        )
-        app.state.pipeline = pipeline
-        if auto_start:
-            pipeline.start()
+     pipeline = PipelineRunner(
+         db=db,
+         zones=zones,
+         rules=rules,
+         settings=settings,
+         incidents_repo=incidents_repo,
+         arming=arming,
+         engine=engine,
+         incidents=incidents_mgr,
+         snapshots=snapshots,
+         bus=bus,
+         clock=resolved_clock,
+         source=active_source,
+         tracker=tracker,
+         source_factory=source_factory,
+         tracker_factory=tracker_factory,
+     )
+     app.state.pipeline = pipeline
+     if auto_start:
+         pipeline.start()
 
-        try:
-            yield
-        finally:
-            pipeline.stop()
-            detach_notifier()
-            active_notifier.stop()
-            db.close()
+     try:
+         yield
+     finally:
+         pipeline.stop()
+         detach_notifier()
+         active_notifier.stop()
+         db.close()
 
-    app = FastAPI(title="Vigilo", lifespan=lifespan)
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+ app = FastAPI(title="Vigilo", lifespan=lifespan)
+ app.add_middleware(
+     CORSMiddleware,
+     allow_origins=["*"],
+     allow_credentials=True,
+     allow_methods=["*"],
+     allow_headers=["*"],
+ )
 
-    @app.get("/api/health")
-    def health(request: Request) -> dict[str, Any]:
-        p = _pipeline(request)
-        stats = p.get_stats()
-        src = p.get_source_config()
-        return {
-            "status": "ok",
-            "source": src.model_dump() if src is not None else None,
-            "detector": p.tracker_name,
-            "fps": stats.fps,
-            "armed_now": p.arming.is_armed(p.clock.now()),
-        }
+ @app.get("/api/health")
+ def health(request: Request) -> dict[str, Any]:
+     p = _pipeline(request)
+     stats = p.get_stats()
+     src = p.get_source_config()
+     return {
+         "status": "ok",
+         "source": src.model_dump() if src is not None else None,
+         "detector": p.tracker_name,
+         "fps": stats.fps,
+         "armed_now": p.arming.is_armed(p.clock.now()),
+     }
 
-    @app.get("/api/source")
-    def get_source(request: Request) -> SourceConfig | None:
-        return _pipeline(request).get_source_config()
+ @app.get("/api/source")
+ def get_source(request: Request) -> SourceConfig | None:
+     return _pipeline(request).get_source_config()
 
-    @app.put("/api/source")
-    def put_source(body: SourceConfig, request: Request) -> SourceConfig:
-        p = _pipeline(request)
-        try:
-            cfg = p.set_source(body)
-        except ValueError as exc:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
-        p.start()
-        return cfg
+ @app.put("/api/source")
+ def put_source(body: SourceConfig, request: Request) -> SourceConfig:
+     p = _pipeline(request)
+     try:
+         cfg = p.set_source(body)
+     except ValueError as exc:
+         raise HTTPException(422, str(exc)) from None
+     p.start()
+     return cfg
 
-    @app.get("/api/video_feed")
-    async def video_feed(request: Request, once: bool = Query(default=False)) -> StreamingResponse:
-        p = _pipeline(request)
-        fallback = _placeholder_jpeg()
+ @app.get("/api/video_feed")
+ async def video_feed(request: Request, once: bool = Query(default=False)) -> StreamingResponse:
+     p = _pipeline(request)
+     fallback = _placeholder_jpeg()
 
-        async def frame_stream() -> AsyncIterator[bytes]:
-            while True:
-                if await request.is_disconnected():
-                    break
-                jpeg = p.get_stats().latest_jpeg or fallback
-                yield (
-                    b"--frame\r\n"
-                    b"Content-Type: image/jpeg\r\n"
-                    + f"Content-Length: {len(jpeg)}\r\n\r\n".encode("ascii")
-                    + jpeg
-                    + b"\r\n"
-                )
-                if once:
-                    break
-                await asyncio.sleep(0.05)
+     async def frame_stream() -> AsyncIterator[bytes]:
+         while True:
+             if await request.is_disconnected():
+                 break
+             jpeg = p.get_stats().latest_jpeg or fallback
+             yield (
+                 b"--frame\r\n"
+                 b"Content-Type: image/jpeg\r\n"
+                 + f"Content-Length: {len(jpeg)}\r\n\r\n".encode("ascii")
+                 + jpeg
+                 + b"\r\n"
+             )
+             if once:
+                 break
+             await asyncio.sleep(0.05)
 
-        return StreamingResponse(
-            frame_stream(),
-            media_type="multipart/x-mixed-replace; boundary=frame",
-        )
+     return StreamingResponse(
+         frame_stream(),
+         media_type="multipart/x-mixed-replace; boundary=frame",
+     )
 
-    @app.get("/api/zones")
-    def list_zones(request: Request) -> list[Zone]:
-        return _pipeline(request).zones.list_all()
+ @app.get("/api/zones")
+ def list_zones(request: Request) -> list[Zone]:
+     return _pipeline(request).zones.list_all()
 
-    @app.post("/api/zones", status_code=status.HTTP_201_CREATED)
-    def create_zone(body: ZoneIn, request: Request) -> Zone:
-        p = _pipeline(request)
-        zone = p.zones.add(body)
-        p.reload_engine()
-        return zone
+ @app.post("/api/zones", status_code=status.HTTP_201_CREATED)
+ def create_zone(body: ZoneIn, request: Request) -> Zone:
+     p = _pipeline(request)
+     zone = p.zones.add(body)
+     p.reload_engine()
+     return zone
 
-    @app.delete("/api/zones/{zone_id}", status_code=status.HTTP_204_NO_CONTENT)
-    def delete_zone(zone_id: str, request: Request) -> Response:
-        p = _pipeline(request)
-        if not p.zones.delete(zone_id):
-            raise HTTPException(status.HTTP_404_NOT_FOUND, f"zone {zone_id} not found")
-        p.reload_engine()
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+ @app.delete("/api/zones/{zone_id}", status_code=status.HTTP_204_NO_CONTENT)
+ def delete_zone(zone_id: str, request: Request) -> Response:
+     p = _pipeline(request)
+     if not p.zones.delete(zone_id):
+         raise HTTPException(status.HTTP_404_NOT_FOUND, f"zone {zone_id} not found")
+     p.reload_engine()
+     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
-    @app.get("/api/rules")
-    def list_rules(request: Request) -> list[Rule]:
-        return _pipeline(request).rules.list_all()
+ @app.get("/api/rules")
+ def list_rules(request: Request) -> list[Rule]:
+     return _pipeline(request).rules.list_all()
 
-    @app.post("/api/rules", status_code=status.HTTP_201_CREATED)
-    def create_rule(body: RuleIn, request: Request) -> Rule:
-        p = _pipeline(request)
-        try:
-            rule = p.rules.add(body)
-        except UnknownZoneError:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"zone {body.zone_id} does not exist") from None
-        p.reload_engine()
-        return rule
+ @app.post("/api/rules", status_code=status.HTTP_201_CREATED)
+ def create_rule(body: RuleIn, request: Request) -> Rule:
+     p = _pipeline(request)
+     try:
+         rule = p.rules.add(body)
+     except UnknownZoneError:
+         raise HTTPException(422, f"zone {body.zone_id} does not exist") from None
+     p.reload_engine()
+     return rule
 
-    @app.patch("/api/rules/{rule_id}")
-    def update_rule(rule_id: str, body: RulePatch, request: Request) -> Rule:
-        p = _pipeline(request)
-        try:
-            rule = p.rules.update(rule_id, body.model_dump(exclude_unset=True))
-        except UnknownZoneError as exc:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"zone {exc} does not exist") from None
-        except ValidationError as exc:
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_ENTITY,
-                exc.errors(include_url=False, include_context=False),
-            ) from None
-        if rule is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, f"rule {rule_id} not found")
-        p.reload_engine()
-        return rule
+ @app.patch("/api/rules/{rule_id}")
+ def update_rule(rule_id: str, body: RulePatch, request: Request) -> Rule:
+     p = _pipeline(request)
+     try:
+         rule = p.rules.update(rule_id, body.model_dump(exclude_unset=True))
+     except UnknownZoneError as exc:
+         raise HTTPException(422, f"zone {exc} does not exist") from None
+     except ValidationError as exc:
+         raise HTTPException(422, exc.errors(include_url=False, include_context=False)) from None
+     if rule is None:
+         raise HTTPException(status.HTTP_404_NOT_FOUND, f"rule {rule_id} not found")
+     p.reload_engine()
+     return rule
 
-    @app.delete("/api/rules/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
-    def delete_rule(rule_id: str, request: Request) -> Response:
-        p = _pipeline(request)
-        if not p.rules.delete(rule_id):
-            raise HTTPException(status.HTTP_404_NOT_FOUND, f"rule {rule_id} not found")
-        p.reload_engine()
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+ @app.delete("/api/rules/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
+ def delete_rule(rule_id: str, request: Request) -> Response:
+     p = _pipeline(request)
+     if not p.rules.delete(rule_id):
+         raise HTTPException(status.HTTP_404_NOT_FOUND, f"rule {rule_id} not found")
+     p.reload_engine()
+     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
-    @app.get("/api/arming")
-    def get_arming(request: Request) -> ArmingState:
-        p = _pipeline(request)
-        return p.arming.state(p.clock.now())
+ @app.get("/api/arming")
+ def get_arming(request: Request) -> ArmingState:
+     p = _pipeline(request)
+     return p.arming.state(p.clock.now())
 
-    @app.put("/api/arming")
-    def put_arming(body: ArmingConfig, request: Request) -> ArmingState:
-        p = _pipeline(request)
-        try:
-            cfg = p.arming.configure(body)
-        except ValueError as exc:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
-        p.settings.set_arming(cfg)
-        return p.arming.state(p.clock.now())
+ @app.put("/api/arming")
+ def put_arming(body: ArmingConfig, request: Request) -> ArmingState:
+     p = _pipeline(request)
+     try:
+         cfg = p.arming.configure(body)
+     except ValueError as exc:
+         raise HTTPException(422, str(exc)) from None
+     p.settings.set_arming(cfg)
+     return p.arming.state(p.clock.now())
 
-    @app.get("/api/incidents")
-    def list_incidents(request: Request, limit: int = Query(default=50, ge=1, le=500)) -> list[Incident]:
-        return _pipeline(request).incidents_repo.recent(limit)
+ @app.get("/api/incidents")
+ def list_incidents(request: Request, limit: int = Query(default=50, ge=1, le=500)) -> list[Incident]:
+     return _pipeline(request).incidents_repo.recent(limit)
 
-    @app.get("/api/incidents/{incident_id}/snapshot")
-    def get_incident_snapshot(incident_id: int, request: Request) -> Response:
-        p = _pipeline(request)
-        snap_path = p.incidents_repo.get_snapshot_path(incident_id)
-        if snap_path is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, f"snapshot for incident {incident_id} not found")
-        data = p.snapshots.read(snap_path)
-        if data is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, f"snapshot file missing for incident {incident_id}")
-        return Response(content=data, media_type="image/jpeg")
+ @app.get("/api/incidents/{incident_id}/snapshot")
+ def get_incident_snapshot(incident_id: int, request: Request) -> Response:
+     p = _pipeline(request)
+     snap_path = p.incidents_repo.get_snapshot_path(incident_id)
+     if snap_path is None:
+         raise HTTPException(status.HTTP_404_NOT_FOUND, f"snapshot for incident {incident_id} not found")
+     data = p.snapshots.read(snap_path)
+     if data is None:
+         raise HTTPException(status.HTTP_404_NOT_FOUND, f"snapshot file missing for incident {incident_id}")
+     return Response(content=data, media_type="image/jpeg")
 
-    @app.post("/api/incidents/{incident_id}/ack")
-    def ack_incident(incident_id: int, request: Request) -> Incident:
-        p = _pipeline(request)
-        updated = p.incidents.acknowledge(incident_id, p.clock.now())
-        if updated is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, f"incident {incident_id} not found")
-        return updated
+ @app.post("/api/incidents/{incident_id}/ack")
+ def ack_incident(incident_id: int, request: Request) -> Incident:
+     p = _pipeline(request)
+     updated = p.incidents.acknowledge(incident_id, p.clock.now())
+     if updated is None:
+         raise HTTPException(status.HTTP_404_NOT_FOUND, f"incident {incident_id} not found")
+     return updated
 
-    @app.post("/api/incidents/{incident_id}/false_alarm")
-    def false_alarm_incident(incident_id: int, request: Request) -> Incident:
-        p = _pipeline(request)
-        updated = p.incidents.mark_false_alarm(incident_id, p.clock.now())
-        if updated is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, f"incident {incident_id} not found")
-        return updated
+ @app.post("/api/incidents/{incident_id}/false_alarm")
+ def false_alarm_incident(incident_id: int, request: Request) -> Incident:
+     p = _pipeline(request)
+     updated = p.incidents.mark_false_alarm(incident_id, p.clock.now())
+     if updated is None:
+         raise HTTPException(status.HTTP_404_NOT_FOUND, f"incident {incident_id} not found")
+     return updated
 
-    @app.post("/api/incidents/{incident_id}/snooze")
-    def snooze_incident(incident_id: int, request: Request) -> Incident:
-        p = _pipeline(request)
-        updated = p.incidents.snooze(incident_id, p.clock.now())
-        if updated is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, f"incident {incident_id} not found")
-        return updated
+ @app.post("/api/incidents/{incident_id}/snooze")
+ def snooze_incident(incident_id: int, request: Request) -> Incident:
+     p = _pipeline(request)
+     updated = p.incidents.snooze(incident_id, p.clock.now())
+     if updated is None:
+         raise HTTPException(status.HTTP_404_NOT_FOUND, f"incident {incident_id} not found")
+     return updated
 
-    @app.websocket("/ws/events")
-    async def events_ws(websocket: WebSocket) -> None:
-        p: PipelineRunner = websocket.app.state.pipeline
-        await websocket.accept()
-        outgoing: queue.Queue[dict[str, Any]] = queue.Queue()
+ @app.websocket("/ws/events")
+ async def events_ws(websocket: WebSocket) -> None:
+     p: PipelineRunner = websocket.app.state.pipeline
+     await websocket.accept()
+     outgoing: queue.Queue[dict[str, Any]] = queue.Queue()
 
-        def on_incident(msg: Any) -> None:
-            if isinstance(msg, dict) and isinstance(msg.get("incident"), Incident):
-                outgoing.put(
-                    {
-                        "type": "incident",
-                        "event": msg.get("type", "incident_updated"),
-                        "incident": msg["incident"].model_dump(mode="json"),
-                    }
-                )
+     def on_incident(msg: Any) -> None:
+         if isinstance(msg, dict) and isinstance(msg.get("incident"), Incident):
+             outgoing.put(
+                 {
+                     "type": "incident",
+                     "event": msg.get("type", "incident_updated"),
+                     "incident": msg["incident"].model_dump(mode="json"),
+                 }
+             )
 
-        unsub = p.bus.subscribe(INCIDENTS_TOPIC, on_incident)
+     unsub = p.bus.subscribe(INCIDENTS_TOPIC, on_incident)
 
-        def status_payload() -> dict[str, Any]:
-            stats = p.get_stats()
-            return {
-                "type": "status",
-                "fps": stats.fps,
-                "armed_now": p.arming.is_armed(p.clock.now()),
-                "people": stats.people,
-            }
+     def status_payload() -> dict[str, Any]:
+         stats = p.get_stats()
+         return {
+             "type": "status",
+             "fps": stats.fps,
+             "armed_now": p.arming.is_armed(p.clock.now()),
+             "people": stats.people,
+         }
 
-        try:
-            await websocket.send_json(status_payload())
-            last_status = time.monotonic()
-            while True:
-                sent_any = False
-                while True:
-                    try:
-                        item = outgoing.get_nowait()
-                    except queue.Empty:
-                        break
-                    await websocket.send_json(item)
-                    sent_any = True
+     try:
+         await websocket.send_json(status_payload())
+         last_status = time.monotonic()
+         while True:
+             sent_any = False
+             while True:
+                 try:
+                     item = outgoing.get_nowait()
+                 except queue.Empty:
+                     break
+                 await websocket.send_json(item)
+                 sent_any = True
 
-                now_mono = time.monotonic()
-                if now_mono - last_status >= 1.0:
-                    await websocket.send_json(status_payload())
-                    last_status = now_mono
-                    sent_any = True
+             now_mono = time.monotonic()
+             if now_mono - last_status >= 1.0:
+                 await websocket.send_json(status_payload())
+                 last_status = now_mono
+                 sent_any = True
 
-                if not sent_any:
-                    await asyncio.sleep(0.05)
-        except WebSocketDisconnect:
-            pass
-        finally:
-            unsub()
+             if not sent_any:
+                 await asyncio.sleep(0.05)
+     except WebSocketDisconnect:
+         pass
+     finally:
+         unsub()
 
-    return app
+ return app
 
 
 app = create_app()
