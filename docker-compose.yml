@@ -5,9 +5,15 @@ services:
       - "8000:8000"
     volumes:
       - ./backend:/app
+      - model_cache:/root/.cache
+      - vigilo_snapshots:/app/snapshots
+    env_file:
+      - path: .env
+        required: false
     environment:
       PYTHONUNBUFFERED: "1"
-      DATABASE_PATH: /app/events.sqlite3
+      DATABASE_PATH: /app/vigilo.db
+      SNAPSHOT_DIR: /app/snapshots
     restart: unless-stopped
 
   frontend:
@@ -22,3 +28,7 @@ services:
     depends_on:
       - backend
     restart: unless-stopped
+
+volumes:
+  model_cache:
+  vigilo_snapshots:
