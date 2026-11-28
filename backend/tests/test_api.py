@@ -1,0 +1,121 @@
+from pathlib import Path
+
+import numpy as np
+from fastapi.testclient import TestClient
+
+from app.clock import FakeClock
+from app.main import create_app
+from app.notify import FakeNotifier
+from app.schemas import Track
+from app.tracker import FakeTracker
+from app.video import FakeSource
+
+
+def blank_frame() -> np.ndarray:
+ return np.zeros((480, 640, 3), dtype=np.uint8)
+
+
+def test_zones_rules_arming_and_source_rest_api(tmp_path: Path) -> None:
+ clock = FakeClock()
+ app = create_app(
+     source=FakeSource([blank_frame()]),
+     tracker=FakeTracker(),
+     db_path=tmp_path / "vigilo.db",
+     clock=clock,
+     notifier=FakeNotifier(),
+     snapshot_dir=tmp_path / "snaps",
+     auto_start=False,
+ )
+
+ with TestClient(app) as client:
+     health = client.get("/api/health").json()
+     assert health["status"] == "ok"
+     assert health["detector"] == "fake"
+
+     arming = client.put(
+         "/api/arming",
+         json={"mode": "armed", "schedule": {"start": "22:00", "end": "07:00"}},
+     )
+     assert arming.status_code == 200
+     assert arming.json()["armed_now"] is True
+
+     z_resp = client.post(
+         "/api/zones",
+         json={"name": "Intrare", "kind": "forbidden", "rect": [0.2, 0.2, 0.4, 0.5]},
+     )
+     assert z_resp.status_code == 201
+     zone_id = z_resp.json()["id"]
+
+     bad_rule = client.post(
+         "/api/rules",
+         json={"zone_id": "z-does-not-exist", "type": "intrusion", "seconds": 2.0},
+     )
+     assert bad_rule.status_code == 422
+
+     r_resp = client.post(
+         "/api/rules",
+         json={"zone_id": zone_id, "type": "loiter", "seconds": 15.0, "severity": "high"},
+     )
+     assert r_resp.status_code == 201
+     rule_id = r_resp.json()["id"]
+
+     patch_resp = client.patch(f"/api/rules/{rule_id}", json={"seconds": 20.0})
+     assert patch_resp.status_code == 200
+     assert patch_resp.json()["seconds"] == 20.0
+
+     feed = client.get("/api/video_feed?once=true")
+     assert feed.status_code == 200
+     assert "multipart/x-mixed-replace" in feed.headers["content-type"]
+     assert b"\xff\xd8" in feed.content
+
+     assert client.delete(f"/api/zones/{zone_id}").status_code == 204
+     assert client.get("/api/rules").json() == []
+
+
+def test_incident_lifecycle_and_snapshot_endpoints(tmp_path: Path) -> None:
+ clock = FakeClock()
+ person_track = Track(label="person", confidence=0.95, box=(0.35, 0.25, 0.45, 0.65), track_id=1)
+ source = FakeSource([blank_frame()])
+ tracker = FakeTracker([[person_track], [person_track]])
+ notifier = FakeNotifier()
+
+ app = create_app(
+     source=source,
+     tracker=tracker,
+     db_path=tmp_path / "vigilo.db",
+     clock=clock,
+     notifier=notifier,
+     snapshot_dir=tmp_path / "snaps",
+     auto_start=False,
+ )
+
+ with TestClient(app) as client:
+     client.put("/api/arming", json={"mode": "armed", "schedule": {"start": "22:00", "end": "07:00"}})
+     zone = client.post(
+         "/api/zones",
+         json={"name": "Interior", "kind": "normal", "rect": [0.2, 0.2, 0.5, 0.6]},
+     ).json()
+     client.post(
+         "/api/rules",
+         json={"zone_id": zone["id"], "type": "intrusion", "seconds": 2.0, "severity": "high"},
+     )
+
+     app.state.pipeline.step_once()
+     clock.advance(2.0)
+     app.state.pipeline.step_once()
+
+     incidents = client.get("/api/incidents").json()
+     assert len(incidents) == 1
+     inc_id = incidents[0]["id"]
+     assert incidents[0]["status"] == "open"
+     assert incidents[0]["snapshot_url"] == f"/api/incidents/{inc_id}/snapshot"
+     assert len(notifier.notifications) == 1
+
+     snap_resp = client.get(f"/api/incidents/{inc_id}/snapshot")
+     assert snap_resp.status_code == 200
+     assert snap_resp.headers["content-type"] == "image/jpeg"
+     assert snap_resp.content.startswith(b"\xff\xd8")
+
+     ack_resp = client.post(f"/api/incidents/{inc_id}/ack")
+     assert ack_resp.status_code == 200
+     assert ack_resp.json()["status"] == "acknowledged"
