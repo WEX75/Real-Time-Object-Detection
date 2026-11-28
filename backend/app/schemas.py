@@ -40,6 +40,8 @@ class Detection(BaseModel):
     confidence: float = Field(ge=0.0, le=1.0)
     box: Box
     track_id: int | None = None
+    
+Track = Detection
 
 
 class ZoneIn(BaseModel):
