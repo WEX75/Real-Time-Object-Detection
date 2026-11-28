@@ -14,7 +14,7 @@ Prototipul inițial viza monitorizarea meselor din cafenele folosind webcam-ul d
 
 ## Alternative analizate
 - **Păstrarea capturii video în browser:** Respinsă deoarece browserul nu poate deschide fluxuri RTSP de la DVR-uri.
-- **Păstrarea SQLAlchemy:** Respinsă deoarece adaugă complexitate nenecesara pentru 4 tabele simple, iar repository-urile `sqlite3` sunt deja testate.
+- **Păstrarea SQLAlchemy:** Respinsă deoarece adaugă complexitate nenecesară pentru 4 tabele simple, iar repository-urile `sqlite3` sunt deja testate.
 
 ## Consecințe
 - **Pozitive:** Compatibilitate directă cu camerele existente din magazine, inferență CPU mai rapidă fără CLIP, zero dependențe ORM suplimentare și conformitate GDPR prin lipsa datelor biometrice.

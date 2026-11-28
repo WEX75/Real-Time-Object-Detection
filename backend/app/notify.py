@@ -25,368 +25,368 @@ logger = logging.getLogger(__name__)
 DEFAULT_TIMEZONE = "Europe/Bucharest"
 
 _RULE_LABELS_RO: dict[str, str] = {
-    "loiter": "staționare prelungită",
-    "group": "grup de persoane",
-    "repeated_entries": "intrări repetate",
-    "intrusion": "intruziune în interior",
-    "camera_offline": "cameră offline (flux video întrerupt)",
+ "loiter": "staționare prelungită",
+ "group": "grup de persoane",
+ "repeated_entries": "intrări repetate",
+ "intrusion": "intruziune în interior",
+ "camera_offline": "cameră offline (flux video întrerupt)",
 }
 
 _ACTION_CONFIRMATIONS_RO: dict[str, str] = {
-    "ack": "Incident confirmat.",
-    "false_alarm": "Incident marcat ca alarmă falsă.",
-    "snooze": "Alertele pentru această zonă au fost ignorate timp de 1 oră.",
+ "ack": "Incident confirmat.",
+ "false_alarm": "Incident marcat ca alarmă falsă.",
+ "snooze": "Alertele pentru această zonă au fost ignorate timp de 1 oră.",
 }
 
 
 def format_incident_message(
-    incident: Incident,
-    tz_name: str = DEFAULT_TIMEZONE,
-    *,
-    escalated: bool = False,
+ incident: Incident,
+ tz_name: str = DEFAULT_TIMEZONE,
+ *,
+ escalated: bool = False,
 ) -> str:
-    """Format a clear Romanian alert message without emojis."""
-    local_dt = incident.opened_at.astimezone(ZoneInfo(tz_name))
-    hour_str = local_dt.strftime("%H:%M")
-    reasons = ", ".join(_RULE_LABELS_RO.get(r, r) for r in incident.rule_types)
-    zone_part = f"zona {incident.zone_name}" if incident.zone_name else "sistem"
+ """Format a clear Romanian alert message without emojis."""
+ local_dt = incident.opened_at.astimezone(ZoneInfo(tz_name))
+ hour_str = local_dt.strftime("%H:%M")
+ reasons = ", ".join(_RULE_LABELS_RO.get(r, r) for r in incident.rule_types)
+ zone_part = f"zona {incident.zone_name}" if incident.zone_name else "sistem"
 
-    if incident.people_count <= 0:
-        subject = f"Alertă ({reasons})"
-    elif incident.people_count == 1:
-        subject = f"1 persoană detectată ({reasons})"
-    else:
-        subject = f"{incident.people_count} persoane detectate ({reasons})"
+ if incident.people_count <= 0:
+     subject = f"Alertă ({reasons})"
+ elif incident.people_count == 1:
+     subject = f"1 persoană detectată ({reasons})"
+ else:
+     subject = f"{incident.people_count} persoane detectate ({reasons})"
 
-    prefix = "[ESCALADAT] " if escalated else ""
-    return f"{prefix}Vigilo: {subject} în {zone_part}, {hour_str}. Tu decizi dacă suni la 112."
+ prefix = "[ESCALADAT] " if escalated else ""
+ return f"{prefix}Vigilo: {subject} în {zone_part}, {hour_str}. Tu decizi dacă suni la 112."
 
 
 def build_inline_keyboard(incident_id: int) -> dict[str, Any]:
-    """Build Telegram inline keyboard for owner response."""
-    return {
-        "inline_keyboard": [
-            [
-                {"text": "Mă ocup", "callback_data": f"ack:{incident_id}"},
-                {"text": "Alarmă falsă", "callback_data": f"false_alarm:{incident_id}"},
-                {"text": "Ignoră 1 oră", "callback_data": f"snooze:{incident_id}"},
-            ]
-        ]
-    }
+ """Build Telegram inline keyboard for owner response."""
+ return {
+     "inline_keyboard": [
+         [
+             {"text": "Mă ocup", "callback_data": f"ack:{incident_id}"},
+             {"text": "Alarmă falsă", "callback_data": f"false_alarm:{incident_id}"},
+             {"text": "Ignoră 1 oră", "callback_data": f"snooze:{incident_id}"},
+         ]
+     ]
+ }
 
 
 @dataclass(frozen=True)
 class SentNotification:
-    incident: Incident
-    snapshot: bytes | None
-    escalated: bool
+ incident: Incident
+ snapshot: bytes | None
+ escalated: bool
 
 
 class Notifier(Protocol):
-    def notify_incident(
-        self,
-        incident: Incident,
-        snapshot: bytes | None = None,
-        *,
-        escalated: bool = False,
-    ) -> None: ...
+ def notify_incident(
+     self,
+     incident: Incident,
+     snapshot: bytes | None = None,
+     *,
+     escalated: bool = False,
+ ) -> None: ...
 
-    def start(self) -> None: ...
+ def start(self) -> None: ...
 
-    def stop(self) -> None: ...
+ def stop(self) -> None: ...
 
 
 class FakeNotifier:
-    """In-memory notifier for tests."""
+ """In-memory notifier for tests."""
 
-    def __init__(self) -> None:
-        self.notifications: list[SentNotification] = []
+ def __init__(self) -> None:
+     self.notifications: list[SentNotification] = []
 
-    def notify_incident(
-        self,
-        incident: Incident,
-        snapshot: bytes | None = None,
-        *,
-        escalated: bool = False,
-    ) -> None:
-        self.notifications.append(SentNotification(incident=incident, snapshot=snapshot, escalated=escalated))
+ def notify_incident(
+     self,
+     incident: Incident,
+     snapshot: bytes | None = None,
+     *,
+     escalated: bool = False,
+ ) -> None:
+     self.notifications.append(SentNotification(incident=incident, snapshot=snapshot, escalated=escalated))
 
-    def start(self) -> None:
-        pass
+ def start(self) -> None:
+     pass
 
-    def stop(self) -> None:
-        pass
+ def stop(self) -> None:
+     pass
 
 
 class ConsoleNotifier:
-    """Fallback notifier when Telegram credentials are not configured."""
+ """Fallback notifier when Telegram credentials are not configured."""
 
-    def __init__(self, tz_name: str = DEFAULT_TIMEZONE) -> None:
-        self._tz_name = tz_name
+ def __init__(self, tz_name: str = DEFAULT_TIMEZONE) -> None:
+     self._tz_name = tz_name
 
-    def notify_incident(
-        self,
-        incident: Incident,
-        snapshot: bytes | None = None,
-        *,
-        escalated: bool = False,
-    ) -> None:
-        msg = format_incident_message(incident, tz_name=self._tz_name, escalated=escalated)
-        logger.warning("%s (snapshot=%s)", msg, "yes" if snapshot else "no")
+ def notify_incident(
+     self,
+     incident: Incident,
+     snapshot: bytes | None = None,
+     *,
+     escalated: bool = False,
+ ) -> None:
+     msg = format_incident_message(incident, tz_name=self._tz_name, escalated=escalated)
+     logger.warning("%s (snapshot=%s)", msg, "yes" if snapshot else "no")
 
-    def start(self) -> None:
-        pass
+ def start(self) -> None:
+     pass
 
-    def stop(self) -> None:
-        pass
+ def stop(self) -> None:
+     pass
 
 
 class TelegramNotifier:
-    """Sends incident photos/messages via Telegram Bot API and polls inline button callbacks."""
+ """Sends incident photos/messages via Telegram Bot API and polls inline button callbacks."""
 
-    def __init__(
-        self,
-        token: str,
-        chat_id: str,
-        escalation_chat_id: str | None = None,
-        *,
-        client: httpx.Client | None = None,
-        tz_name: str = DEFAULT_TIMEZONE,
-        on_action: Callable[[str, int], Any] | None = None,
-        poll_timeout: int = 10,
-    ) -> None:
-        self._token = token.strip()
-        self._chat_id = chat_id.strip()
-        self._escalation_chat_id = escalation_chat_id.strip() if escalation_chat_id else None
-        self._base_url = f"https://api.telegram.org/bot{self._token}"
-        self._owns_client = client is None
-        self._client = client or httpx.Client(timeout=float(poll_timeout + 5))
-        self._tz_name = tz_name
-        self._on_action = on_action
-        self._poll_timeout = poll_timeout
+ def __init__(
+     self,
+     token: str,
+     chat_id: str,
+     escalation_chat_id: str | None = None,
+     *,
+     client: httpx.Client | None = None,
+     tz_name: str = DEFAULT_TIMEZONE,
+     on_action: Callable[[str, int], Any] | None = None,
+     poll_timeout: int = 10,
+ ) -> None:
+     self._token = token.strip()
+     self._chat_id = chat_id.strip()
+     self._escalation_chat_id = escalation_chat_id.strip() if escalation_chat_id else None
+     self._base_url = f"https://api.telegram.org/bot{self._token}"
+     self._owns_client = client is None
+     self._client = client or httpx.Client(timeout=float(poll_timeout + 5))
+     self._tz_name = tz_name
+     self._on_action = on_action
+     self._poll_timeout = poll_timeout
 
-        self._offset = 0
-        self._stop_event = threading.Event()
-        self._poll_thread: threading.Thread | None = None
+     self._offset = 0
+     self._stop_event = threading.Event()
+     self._poll_thread: threading.Thread | None = None
 
-    def set_action_handler(self, handler: Callable[[str, int], Any] | None) -> None:
-        self._on_action = handler
+ def set_action_handler(self, handler: Callable[[str, int], Any] | None) -> None:
+     self._on_action = handler
 
-    def notify_incident(
-        self,
-        incident: Incident,
-        snapshot: bytes | None = None,
-        *,
-        escalated: bool = False,
-    ) -> None:
-        target_chat = (
-            self._escalation_chat_id
-            if (escalated and self._escalation_chat_id)
-            else self._chat_id
-        )
-        caption = format_incident_message(incident, tz_name=self._tz_name, escalated=escalated)
-        keyboard = build_inline_keyboard(incident.id)
+ def notify_incident(
+     self,
+     incident: Incident,
+     snapshot: bytes | None = None,
+     *,
+     escalated: bool = False,
+ ) -> None:
+     target_chat = (
+         self._escalation_chat_id
+         if (escalated and self._escalation_chat_id)
+         else self._chat_id
+     )
+     caption = format_incident_message(incident, tz_name=self._tz_name, escalated=escalated)
+     keyboard = build_inline_keyboard(incident.id)
 
-        try:
-            if snapshot:
-                resp = self._client.post(
-                    f"{self._base_url}/sendPhoto",
-                    data={
-                        "chat_id": target_chat,
-                        "caption": caption,
-                        "reply_markup": json.dumps(keyboard, ensure_ascii=False),
-                    },
-                    files={"photo": (f"incident_{incident.id}.jpg", snapshot, "image/jpeg")},
-                )
-            else:
-                resp = self._client.post(
-                    f"{self._base_url}/sendMessage",
-                    json={
-                        "chat_id": target_chat,
-                        "text": caption,
-                        "reply_markup": keyboard,
-                    },
-                )
-            resp.raise_for_status()
-        except Exception:
-            logger.exception("failed to send Telegram notification for incident %s", incident.id)
+     try:
+         if snapshot:
+             resp = self._client.post(
+                 f"{self._base_url}/sendPhoto",
+                 data={
+                     "chat_id": target_chat,
+                     "caption": caption,
+                     "reply_markup": json.dumps(keyboard, ensure_ascii=False),
+                 },
+                 files={"photo": (f"incident_{incident.id}.jpg", snapshot, "image/jpeg")},
+             )
+         else:
+             resp = self._client.post(
+                 f"{self._base_url}/sendMessage",
+                 json={
+                     "chat_id": target_chat,
+                     "text": caption,
+                     "reply_markup": keyboard,
+                 },
+             )
+         resp.raise_for_status()
+     except Exception:
+         logger.exception("failed to send Telegram notification for incident %s", incident.id)
 
-    def process_update(self, update: dict[str, Any]) -> bool:
-        """Handle a single Telegram update dict containing a callback_query."""
-        callback = update.get("callback_query")
-        if not isinstance(callback, dict):
-            return False
+ def process_update(self, update: dict[str, Any]) -> bool:
+     """Handle a single Telegram update dict containing a callback_query."""
+     callback = update.get("callback_query")
+     if not isinstance(callback, dict):
+         return False
 
-        callback_id = str(callback.get("id", ""))
-        raw_data = str(callback.get("data", ""))
-        parts = raw_data.split(":", 1)
-        if len(parts) != 2:
-            return False
+     callback_id = str(callback.get("id", ""))
+     raw_data = str(callback.get("data", ""))
+     parts = raw_data.split(":", 1)
+     if len(parts) != 2:
+         return False
 
-        action, raw_id = parts
-        if action not in _ACTION_CONFIRMATIONS_RO:
-            return False
-        try:
-            incident_id = int(raw_id)
-        except ValueError:
-            return False
+     action, raw_id = parts
+     if action not in _ACTION_CONFIRMATIONS_RO:
+         return False
+     try:
+         incident_id = int(raw_id)
+     except ValueError:
+         return False
 
-        if self._on_action is not None:
-            self._on_action(action, incident_id)
+     if self._on_action is not None:
+         self._on_action(action, incident_id)
 
-        if callback_id:
-            try:
-                resp = self._client.post(
-                    f"{self._base_url}/answerCallbackQuery",
-                    json={
-                        "callback_query_id": callback_id,
-                        "text": _ACTION_CONFIRMATIONS_RO[action],
-                    },
-                )
-                resp.raise_for_status()
-            except Exception:
-                logger.exception("failed to answer Telegram callback query %s", callback_id)
+     if callback_id:
+         try:
+             resp = self._client.post(
+                 f"{self._base_url}/answerCallbackQuery",
+                 json={
+                     "callback_query_id": callback_id,
+                     "text": _ACTION_CONFIRMATIONS_RO[action],
+                 },
+             )
+             resp.raise_for_status()
+         except Exception:
+             logger.exception("failed to answer Telegram callback query %s", callback_id)
 
-        return True
+     return True
 
-    def poll_once(self) -> int:
-        """Fetch and process pending callback updates once. Returns count of handled callbacks."""
-        resp = self._client.get(
-            f"{self._base_url}/getUpdates",
-            params={
-                "offset": self._offset,
-                "timeout": self._poll_timeout,
-                "allowed_updates": json.dumps(["callback_query"]),
-            },
-        )
-        resp.raise_for_status()
-        payload = resp.json()
-        updates = payload.get("result", []) if isinstance(payload, dict) else []
+ def poll_once(self) -> int:
+     """Fetch and process pending callback updates once. Returns count of handled callbacks."""
+     resp = self._client.get(
+         f"{self._base_url}/getUpdates",
+         params={
+             "offset": self._offset,
+             "timeout": self._poll_timeout,
+             "allowed_updates": json.dumps(["callback_query"]),
+         },
+     )
+     resp.raise_for_status()
+     payload = resp.json()
+     updates = payload.get("result", []) if isinstance(payload, dict) else []
 
-        handled = 0
-        for item in updates:
-            if not isinstance(item, dict):
-                continue
-            update_id = item.get("update_id")
-            if isinstance(update_id, int) and update_id >= self._offset:
-                self._offset = update_id + 1
-            if self.process_update(item):
-                handled += 1
-        return handled
+     handled = 0
+     for item in updates:
+         if not isinstance(item, dict):
+             continue
+         update_id = item.get("update_id")
+         if isinstance(update_id, int) and update_id >= self._offset:
+             self._offset = update_id + 1
+         if self.process_update(item):
+             handled += 1
+     return handled
 
-    def _poll_loop(self) -> None:
-        while not self._stop_event.is_set():
-            try:
-                self.poll_once()
-            except Exception:
-                logger.exception("Telegram polling error")
-                self._stop_event.wait(1.0)
+ def _poll_loop(self) -> None:
+     while not self._stop_event.is_set():
+         try:
+             self.poll_once()
+         except Exception:
+             logger.exception("Telegram polling error")
+             self._stop_event.wait(1.0)
 
-    def start(self) -> None:
-        if self._poll_thread is not None and self._poll_thread.is_alive():
-            return
-        self._stop_event.clear()
-        self._poll_thread = threading.Thread(target=self._poll_loop, name="telegram-poller", daemon=True)
-        self._poll_thread.start()
+ def start(self) -> None:
+     if self._poll_thread is not None and self._poll_thread.is_alive():
+         return
+     self._stop_event.clear()
+     self._poll_thread = threading.Thread(target=self._poll_loop, name="telegram-poller", daemon=True)
+     self._poll_thread.start()
 
-    def stop(self) -> None:
-        self._stop_event.set()
-        if self._poll_thread is not None:
-            self._poll_thread.join(timeout=2.0)
-            self._poll_thread = None
-        if self._owns_client:
-            self._client.close()
+ def stop(self) -> None:
+     self._stop_event.set()
+     if self._poll_thread is not None:
+         self._poll_thread.join(timeout=2.0)
+         self._poll_thread = None
+     if self._owns_client:
+         self._client.close()
 
 
 def create_notifier(
-    token: str | None = None,
-    chat_id: str | None = None,
-    escalation_chat_id: str | None = None,
-    on_action: Callable[[str, int], Any] | None = None,
+ token: str | None = None,
+ chat_id: str | None = None,
+ escalation_chat_id: str | None = None,
+ on_action: Callable[[str, int], Any] | None = None,
 ) -> Notifier:
-    """Create TelegramNotifier when credentials exist, otherwise ConsoleNotifier."""
-    resolved_token = token if token is not None else os.environ.get("TELEGRAM_BOT_TOKEN", "")
-    resolved_chat = chat_id if chat_id is not None else os.environ.get("TELEGRAM_CHAT_ID", "")
-    resolved_esc = (
-        escalation_chat_id
-        if escalation_chat_id is not None
-        else os.environ.get("TELEGRAM_ESCALATION_CHAT_ID", "")
-    )
+ """Create TelegramNotifier when credentials exist, otherwise ConsoleNotifier."""
+ resolved_token = token if token is not None else os.environ.get("TELEGRAM_BOT_TOKEN", "")
+ resolved_chat = chat_id if chat_id is not None else os.environ.get("TELEGRAM_CHAT_ID", "")
+ resolved_esc = (
+     escalation_chat_id
+     if escalation_chat_id is not None
+     else os.environ.get("TELEGRAM_ESCALATION_CHAT_ID", "")
+ )
 
-    if not resolved_token.strip() or not resolved_chat.strip():
-        logger.info("Telegram credentials missing; using ConsoleNotifier")
-        return ConsoleNotifier()
+ if not resolved_token.strip() or not resolved_chat.strip():
+     logger.info("Telegram credentials missing; using ConsoleNotifier")
+     return ConsoleNotifier()
 
-    return TelegramNotifier(
-        token=resolved_token,
-        chat_id=resolved_chat,
-        escalation_chat_id=resolved_esc or None,
-        on_action=on_action,
-    )
+ return TelegramNotifier(
+     token=resolved_token,
+     chat_id=resolved_chat,
+     escalation_chat_id=resolved_esc or None,
+     on_action=on_action,
+ )
 
 
 def attach_incident_notifier(
-    bus: EventBus,
-    notifier: Notifier,
-    snapshots: SnapshotStore | None = None,
-    repo: IncidentRepository | None = None,
-    *,
-    async_delivery: bool = True,
+ bus: EventBus,
+ notifier: Notifier,
+ snapshots: SnapshotStore | None = None,
+ repo: IncidentRepository | None = None,
+ *,
+ async_delivery: bool = True,
 ) -> Unsubscribe:
-    """Subscribe `notifier` to `incident_opened` and `incident_escalated` events."""
-    work_queue: queue.Queue[tuple[Incident, bool] | None] = queue.Queue()
-    worker: threading.Thread | None = None
+ """Subscribe `notifier` to `incident_opened` and `incident_escalated` events."""
+ work_queue: queue.Queue[tuple[Incident, bool] | None] = queue.Queue()
+ worker: threading.Thread | None = None
 
-    def _deliver(incident: Incident, escalated: bool) -> None:
-        snap_bytes: bytes | None = None
-        if snapshots is not None and repo is not None:
-            snap_path = repo.get_snapshot_path(incident.id)
-            if snap_path:
-                snap_bytes = snapshots.read(snap_path)
-        notifier.notify_incident(incident, snapshot=snap_bytes, escalated=escalated)
+ def _deliver(incident: Incident, escalated: bool) -> None:
+     snap_bytes: bytes | None = None
+     if snapshots is not None and repo is not None:
+         snap_path = repo.get_snapshot_path(incident.id)
+         if snap_path:
+             snap_bytes = snapshots.read(snap_path)
+     notifier.notify_incident(incident, snapshot=snap_bytes, escalated=escalated)
 
-    if async_delivery:
-        def _worker_loop() -> None:
-            while True:
-                item = work_queue.get()
-                if item is None:
-                    work_queue.task_done()
-                    break
-                inc, esc = item
-                try:
-                    _deliver(inc, esc)
-                except Exception:
-                    logger.exception("notification worker failed")
-                finally:
-                    work_queue.task_done()
+ if async_delivery:
+     def _worker_loop() -> None:
+         while True:
+             item = work_queue.get()
+             if item is None:
+                 work_queue.task_done()
+                 break
+             inc, esc = item
+             try:
+                 _deliver(inc, esc)
+             except Exception:
+                 logger.exception("notification worker failed")
+             finally:
+                 work_queue.task_done()
 
-        worker = threading.Thread(target=_worker_loop, name="notifier-worker", daemon=True)
-        worker.start()
+     worker = threading.Thread(target=_worker_loop, name="notifier-worker", daemon=True)
+     worker.start()
 
-    def _on_event(message: Any) -> None:
-        if not isinstance(message, dict):
-            return
-        event_type = message.get("type")
-        incident = message.get("incident")
-        if not isinstance(incident, Incident):
-            return
-        if event_type == "incident_opened":
-            if async_delivery:
-                work_queue.put((incident, False))
-            else:
-                _deliver(incident, False)
-        elif event_type == "incident_escalated":
-            if async_delivery:
-                work_queue.put((incident, True))
-            else:
-                _deliver(incident, True)
+ def _on_event(message: Any) -> None:
+     if not isinstance(message, dict):
+         return
+     event_type = message.get("type")
+     incident = message.get("incident")
+     if not isinstance(incident, Incident):
+         return
+     if event_type == "incident_opened":
+         if async_delivery:
+             work_queue.put((incident, False))
+         else:
+             _deliver(incident, False)
+     elif event_type == "incident_escalated":
+         if async_delivery:
+             work_queue.put((incident, True))
+         else:
+             _deliver(incident, True)
 
-    unsub = bus.subscribe(INCIDENTS_TOPIC, _on_event)
+ unsub = bus.subscribe(INCIDENTS_TOPIC, _on_event)
 
-    def stop_all() -> None:
-        unsub()
-        if worker is not None:
-            work_queue.put(None)
-            worker.join(timeout=2.0)
+ def stop_all() -> None:
+     unsub()
+     if worker is not None:
+         work_queue.put(None)
+         worker.join(timeout=2.0)
 
-    return stop_all
+ return stop_all
