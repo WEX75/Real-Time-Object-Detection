@@ -8,6 +8,7 @@ import os
 import queue
 import threading
 import time
+from collections import deque
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -59,6 +60,7 @@ from .video import VideoSource, create_video_source, mask_credentials, source_co
 logger = logging.getLogger(__name__)
 
 DEFAULT_DB_PATH = "vigilo.db"
+FPS_WINDOW_SECONDS = 2.0
 
 
 class RulePatch(BaseModel):
@@ -125,6 +127,7 @@ class PipelineRunner:
      self._source: VideoSource | None = source
      self._tracker: Tracker | None = tracker
      self._stats = RuntimeStats()
+     self._frame_times: deque[float] = deque()
      self._last_cleanup_at: float | None = None
 
      self._stop_event = threading.Event()
@@ -160,10 +163,17 @@ class PipelineRunner:
  def reload_engine(self) -> None:
      self.engine.configure(self.zones.list_all(), self.rules.list_all())
 
+ def _drop_old_frame_times(self) -> None:
+     now = self.clock.now()
+     while self._frame_times and now - self._frame_times[0] >= FPS_WINDOW_SECONDS:
+         self._frame_times.popleft()
+
  def get_stats(self) -> RuntimeStats:
      with self._lock:
+         # Dropped on read too, so fps falls to 0 when frames stop coming.
+         self._drop_old_frame_times()
          return RuntimeStats(
-             fps=self._stats.fps,
+             fps=round(len(self._frame_times) / FPS_WINDOW_SECONDS, 1),
              infer_ms=self._stats.infer_ms,
              people=self._stats.people,
              latest_jpeg=self._stats.latest_jpeg,
@@ -199,7 +209,6 @@ class PipelineRunner:
          self.incidents.check_escalations(now)
          return False
 
-     start_t = time.perf_counter()
      tracker = self._ensure_tracker()
      boxed = letterbox_640x480(frame)
      infer_start = time.perf_counter()
@@ -207,12 +216,11 @@ class PipelineRunner:
      infer_ms = (time.perf_counter() - infer_start) * 1000.0
      annotated = annotate_frame(boxed, tracks)
      jpeg = encode_jpeg(annotated)
-     elapsed = max(1e-6, time.perf_counter() - start_t)
 
      people_count = sum(1 for t in tracks if t.label.strip().lower() == "person")
      with self._lock:
-         inst_fps = min(60.0, 1.0 / elapsed)
-         self._stats.fps = round(inst_fps if self._stats.fps == 0.0 else (0.8 * self._stats.fps + 0.2 * inst_fps), 1)
+         self._frame_times.append(self.clock.now())
+         self._drop_old_frame_times()
          self._stats.infer_ms = round(
              infer_ms if self._stats.infer_ms == 0.0 else (0.8 * self._stats.infer_ms + 0.2 * infer_ms), 1
          )

@@ -142,3 +142,41 @@ def test_health_reports_inference_time(tmp_path: Path) -> None:
      assert client.get("/api/health").json()["infer_ms"] == 0.0
      app.state.pipeline.step_once()
      assert client.get("/api/health").json()["infer_ms"] >= 20.0
+
+
+def test_health_fps_counts_frames_processed_in_the_last_two_seconds(tmp_path: Path) -> None:
+ clock = FakeClock()
+ source = FakeSource([blank_frame()])
+ app = create_app(
+     source=source,
+     tracker=FakeTracker(),
+     db_path=tmp_path / "vigilo.db",
+     clock=clock,
+     notifier=FakeNotifier(),
+     snapshot_dir=tmp_path / "snaps",
+     auto_start=False,
+ )
+
+ def run(seconds: float, rate: int) -> None:
+     for _ in range(int(seconds * rate)):
+         clock.advance(1.0 / rate)
+         app.state.pipeline.step_once()
+
+ with TestClient(app) as client:
+
+     def fps() -> float:
+         return client.get("/api/health").json()["fps"]
+
+     assert fps() == 0.0
+
+     run(seconds=4, rate=8)
+     assert fps() == 8.0
+
+     run(seconds=1, rate=16)
+     assert fps() == 12.0
+
+     source.close()
+     run(seconds=1, rate=16)
+     assert fps() == 8.0
+     run(seconds=1, rate=16)
+     assert fps() == 0.0
