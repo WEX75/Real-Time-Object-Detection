@@ -1,0 +1,96 @@
+// Pure conversions between the UI state and the backend contract (no browser APIs, tested with node --test).
+
+// The MJPEG frame is exactly 640x480, so stage pixels are frame pixels.
+export const STAGE_WIDTH = 640;
+export const STAGE_HEIGHT = 480;
+export const MAX_INCIDENTS = 50;
+
+export const RULE_TYPES = {
+  loiter: { label: 'Staționare prelungită', defaults: { seconds: 60 } },
+  group: { label: 'Grup de persoane', defaults: { min_people: 3, seconds: 10 } },
+  repeated_entries: { label: 'Intrări repetate', defaults: { entries: 3, window_seconds: 600 } },
+  intrusion: { label: 'Intruziune', defaults: { seconds: 2 } },
+};
+
+export const RULE_FIELDS = {
+  seconds: { label: 'Durată (secunde)', min: 0 },
+  min_people: { label: 'Minim persoane', min: 2, integer: true },
+  entries: { label: 'Număr de intrări', min: 2, integer: true },
+  window_seconds: { label: 'Interval (secunde)', min: 1 },
+};
+
+export function ruleLabel(type) {
+  if (type === 'camera_offline') return 'Cameră offline';
+  return RULE_TYPES[type]?.label ?? type;
+}
+
+// Both edges are rounded, not the width, so that left + width never goes past 1.
+function normalizeSpan(start, length, total) {
+  const toUnit = (value) => Math.round((Math.min(Math.max(value, 0), total) / total) * 1e4);
+  const low = toUnit(Math.min(start, start + length));
+  const high = toUnit(Math.max(start, start + length));
+  return [low / 1e4, (high - low) / 1e4];
+}
+
+export function zoneToApi({ nume, tip, coordonate }) {
+  const [x, width] = normalizeSpan(coordonate.x, coordonate.width, STAGE_WIDTH);
+  const [y, height] = normalizeSpan(coordonate.y, coordonate.height, STAGE_HEIGHT);
+  return { name: nume, kind: tip === 'interzisa' ? 'forbidden' : 'normal', rect: [x, y, width, height] };
+}
+
+export function zoneFromApi({ id, name, kind, rect: [x, y, width, height] }) {
+  return {
+    id,
+    nume: name,
+    tip: kind === 'forbidden' ? 'interzisa' : 'normala',
+    coordonate: {
+      x: x * STAGE_WIDTH,
+      y: y * STAGE_HEIGHT,
+      width: width * STAGE_WIDTH,
+      height: height * STAGE_HEIGHT,
+    },
+  };
+}
+
+/** Build the POST /api/rules body from form strings, or null if a number is invalid. */
+export function buildRule(form, zoneId) {
+  const rule = { zone_id: zoneId, type: form.type, severity: form.severity };
+  for (const name of Object.keys(RULE_TYPES[form.type].defaults)) {
+    const { min, integer } = RULE_FIELDS[name];
+    const value = String(form[name]).trim() === '' ? NaN : Number(form[name]);
+    if (!Number.isFinite(value) || value < min || (integer && !Number.isInteger(value))) return null;
+    rule[name] = value;
+  }
+  return rule;
+}
+
+export function describeRule(rule) {
+  if (rule.type === 'group') return `minim ${rule.min_people} persoane, ${rule.seconds} s`;
+  if (rule.type === 'repeated_entries') return `${rule.entries} intrări în ${rule.window_seconds} s`;
+  return `cel puțin ${rule.seconds} s`;
+}
+
+export function mergeIncidents(current, incoming) {
+  const byId = new Map(current.map((incident) => [incident.id, incident]));
+  incoming.forEach((incident) => byId.set(incident.id, incident));
+  return [...byId.values()].sort((a, b) => b.id - a.id).slice(0, MAX_INCIDENTS);
+}
+
+export function isNewHighIncident(current, incident) {
+  const previous = current.find(({ id }) => id === incident.id);
+  return incident.severity === 'high' && incident.status === 'open' && previous?.severity !== 'high';
+}
+
+export function countIncidents(incidents) {
+  const counts = new Map();
+  for (const incident of incidents) {
+    const zone = incident.zone_name ?? 'Camera';
+    for (const type of incident.rule_types) {
+      const key = JSON.stringify([zone, type]);
+      const entry = counts.get(key) ?? { key, zone, type, total: 0 };
+      entry.total += 1;
+      counts.set(key, entry);
+    }
+  }
+  return [...counts.values()].sort((a, b) => b.total - a.total);
+}
