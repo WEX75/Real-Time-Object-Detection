@@ -50,7 +50,7 @@ This is a Fundamentele Ingineriei Software (FIS) course project at FMI, Universi
 | backend/ | Done by Andrei (PR #1, 28 Nov). FastAPI, sqlite3 repositories, security engine, incidents, snapshots, Telegram notifier, video sources, person tracker, MJPEG feed, WebSocket. 14 modules, about 3,700 lines with tests. pytest -m "not model": 82 passed, 1 deselected (the deselected one loads the real model). |
 | backend/app/ | main.py (create_app + lifespan, routes), schemas.py, video.py (RtspSource, FileSource, DeviceSource, FakeSource), tracker.py (yolo11n + ByteTrack, lazy import), zones.py, schedule.py, security.py, incidents.py, snapshots.py, notify.py, events.py, database.py, clock.py. |
 | docs/ | ADR-001, ADR-002 (Konva + Zustand), ADR-003 (security pivot, server-side video, sqlite3, Telegram). Existing ADRs are in Romanian; new ADRs may be Romanian too, to match. Next one is ADR-004. |
-| frontend/ | React 18 + Vite + Tailwind (dark) + Konva + Zustand, by Carol. Looks good, keep it. Still not connected to the backend: src/api.js has USE_MOCK = true, EventLog.jsx generates random fake alerts, zones are rectangles in 640x480 stage pixels with tip: 'normala' \| 'interzisa', the viewport uses object-cover, and the UI contains emoji. |
+| frontend/ | React 18 + Vite + Tailwind (dark) + Konva + Zustand, by Carol. Looks good, keep it. Connected to the backend: api.js (REST), events.js (WebSocket with reconnect), store.js (Zustand), mapping.js (pure conversions: 640x480 stage pixels to normalized rect, tip to kind, rule form to API body), tested with npm test (node --test, no extra dependency). Panels: viewport and zones, source, arming, rules, incidents. The dev server listens only on 127.0.0.1. |
 | .env.example | TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_ESCALATION_CHAT_ID, VIGILO_CONF, VIGILO_SOURCE_KIND, VIGILO_SOURCE_URI, SNAPSHOT_RETENTION_DAYS. .env is in .gitignore. |
 | docker-compose.yml | backend on 8000 (with env_file: .env, model cache and snapshot volumes), frontend on 5173, both published only on 127.0.0.1 because the API has no authentication. The webcam mapping /dev/video0:/dev/video0 is a commented example for Linux. |
 | .github/workflows/ci.yml | Runs pytest -m "not model" -v and npm run build. |
@@ -180,7 +180,7 @@ Branch from main: feature/integration. Each step ends with green tests, real dif
 
 1. Baseline (done on feature/integration). Run the backend tests and start the backend; show real output. CI runs pytest -m "not model" -v.
 2. Camera (postponed, see section 7). Use the laptop webcam for now. Later: the RTSP proxy, then document the result in the README.
-3. Frontend wiring (Carol's code, keep her look and structure):
+3. Frontend wiring (done on feature/frontend-wiring; Carol's code, keep her look and structure):
    - api.js: USE_MOCK = false, base URL from import.meta.env.VITE_API_URL with http://localhost:8000 as default, real routes from section 5, load zones and rules from the backend on start;
    - convert coordonate {x, y, width, height} (stage pixels) to normalized rect and back; tip: 'interzisa' to kind: 'forbidden';
    - VisionViewport.jsx: object-contain, live feed from /api/video_feed, keep the offline fallback;
