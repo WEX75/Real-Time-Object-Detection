@@ -22,12 +22,8 @@ services:
   frontend:
     build: ./frontend
     ports:
-      - "127.0.0.1:5173:5173"
-    volumes:
-      - ./frontend:/app
-      - /app/node_modules
-    environment:
-      VITE_BACKEND_URL: http://backend:8000
+      # nginx serves the built page on port 80; the page calls the backend at localhost:8000.
+      - "127.0.0.1:5173:80"
     depends_on:
       - backend
     restart: unless-stopped
