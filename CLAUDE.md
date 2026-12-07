@@ -116,7 +116,7 @@ Evaluated only while armed.
 
 - loiter: the same track stays in a forbidden zone for at least seconds (default 60, demo 15).
 - group: at least min_people distinct tracks in the zone at once for at least seconds (default 3 people, 10 s).
-- repeated_entries: at least entries entries into the zone within window_seconds (default 3 in 600 s). Counts entries, not IDs, because ByteTrack gives a new ID to someone who leaves the frame and comes back.
+- repeated_entries: at least entries entries into the zone within window_seconds (default 3 in 600 s). Counts entries, not IDs, because ByteTrack gives a new ID to someone who leaves the frame and comes back. Only outside-to-inside transitions while armed count: people already inside when the system becomes armed, or whose ID changes inside the zone, are not entries.
 - intrusion: anyone in the zone for at least seconds (default 2). Meant for indoor zones.
 - camera_offline: no frame for at least 30 s while armed.
 
