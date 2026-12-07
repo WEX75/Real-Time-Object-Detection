@@ -54,7 +54,7 @@ from .schemas import (
 from .security import DEFAULT_CAMERA_OFFLINE_SECONDS, SecurityEngine
 from .snapshots import SnapshotStore
 from .tracker import FRAME_HEIGHT, FRAME_WIDTH, PersonTracker, Tracker, annotate_frame, encode_jpeg, letterbox_640x480
-from .video import VideoSource, create_video_source, source_config_from_env
+from .video import VideoSource, create_video_source, mask_credentials, source_config_from_env
 
 logger = logging.getLogger(__name__)
 
@@ -138,12 +138,13 @@ class PipelineRunner:
      return "yolo11n-bytetrack"
 
  def get_source_config(self) -> SourceConfig | None:
+     """Current source for API responses, with camera credentials masked."""
      saved = self.settings.get_source()
      if saved is not None:
-         return saved
+         return SourceConfig(kind=saved.kind, uri=mask_credentials(saved.uri))
      with self._lock:
          if self._source is not None and self._source.kind in ("rtsp", "file", "device"):
-             return SourceConfig(kind=self._source.kind, uri=self._source.uri)  # type: ignore[arg-type]
+             return SourceConfig(kind=self._source.kind, uri=mask_credentials(self._source.uri))  # type: ignore[arg-type]
      return None
 
  def set_source(self, config: SourceConfig) -> SourceConfig:

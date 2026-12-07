@@ -10,7 +10,7 @@ from app.main import create_app
 from app.notify import FakeNotifier
 from app.schemas import SourceConfig
 from app.tracker import FakeTracker
-from app.video import FakeSource, source_config_from_env
+from app.video import FakeSource, RtspSource, source_config_from_env
 
 
 @pytest.fixture(autouse=True)
@@ -51,7 +51,7 @@ def test_env_values_are_used(monkeypatch: pytest.MonkeyPatch) -> None:
  assert source_config_from_env() == SourceConfig(kind="file", uri="demo.mp4")
 
 
-@pytest.mark.parametrize(("kind", "uri"), [("usb", "0"), ("rtsp", ""), ("file", "")])
+@pytest.mark.parametrize(("kind", "uri"), [("usb", "0"), ("rtsp", ""), ("file", ""), ("device", "cam")])
 def test_invalid_env_is_rejected(monkeypatch: pytest.MonkeyPatch, kind: str, uri: str) -> None:
  monkeypatch.setenv("VIGILO_SOURCE_KIND", kind)
  monkeypatch.setenv("VIGILO_SOURCE_URI", uri)
@@ -79,12 +79,37 @@ def test_saved_source_wins_over_env(tmp_path: Path, monkeypatch: pytest.MonkeyPa
      assert opened == [SourceConfig(kind="file", uri="saved.mp4")]
 
 
+@pytest.mark.parametrize("kind", ["usb", ""])
 def test_bad_env_does_not_stop_the_app_or_leak_the_uri(
- tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+ tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, kind: str
 ) -> None:
- monkeypatch.setenv("VIGILO_SOURCE_KIND", "usb")
+ monkeypatch.setenv("VIGILO_SOURCE_KIND", kind)
  monkeypatch.setenv("VIGILO_SOURCE_URI", "rtsp://user:secret@cam/live/ch0")
  with caplog.at_level(logging.DEBUG), TestClient(_app(tmp_path, [])) as client:
      assert client.get("/api/health").json()["source"] is None
- assert "VIGILO_SOURCE_KIND" in caplog.text
+ assert "VIGILO_SOURCE_" in caplog.text
+ assert "secret" not in caplog.text
+
+
+def test_camera_credentials_stay_out_of_api_responses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+ monkeypatch.setenv("VIGILO_SOURCE_KIND", "rtsp")
+ monkeypatch.setenv("VIGILO_SOURCE_URI", "rtsp://user:p@ss/secret@cam:554/live/ch0")
+ opened: list[SourceConfig] = []
+ with TestClient(_app(tmp_path, opened)) as client:
+     assert opened[0].uri == "rtsp://user:p@ss/secret@cam:554/live/ch0"
+     masked = {"kind": "rtsp", "uri": "rtsp://***@cam:554/live/ch0"}
+     assert client.get("/api/source").json() == masked
+     assert client.get("/api/health").json()["source"] == masked
+
+
+def test_rtsp_reconnect_log_has_no_credentials(caplog: pytest.LogCaptureFixture) -> None:
+ class ClosedCapture:
+     def isOpened(self) -> bool:
+         return False
+
+     def release(self) -> None: ...
+
+ source = RtspSource("rtsp://user:secret@cam/live/ch0", capture_factory=lambda _: ClosedCapture(), reconnect_delay=0.0)
+ assert source.read() is None
+ assert "disconnected" in caplog.text
  assert "secret" not in caplog.text

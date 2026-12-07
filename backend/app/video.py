@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
 from collections.abc import Callable, Iterable
 from typing import Any, Protocol, get_args
@@ -16,6 +17,11 @@ from .schemas import SourceConfig, SourceKind
 logger = logging.getLogger(__name__)
 
 CaptureFactory = Callable[[Any], Any]
+
+
+def mask_credentials(uri: str) -> str:
+ """Hide `user:password@` in a URL, so it can be logged or returned by the API."""
+ return re.sub(r"^([a-zA-Z][\w+.-]*://).*@", r"\1***@", uri)
 
 
 class VideoSource(Protocol):
@@ -84,7 +90,7 @@ class RtspSource(_OpenCvSource):
          if ok and frame is not None:
              return frame
 
-     logger.warning("RTSP stream %s disconnected; attempting reconnect", self.uri)
+     logger.warning("RTSP stream %s disconnected; attempting reconnect", mask_credentials(self.uri))
      if self._reconnect_delay > 0:
          time.sleep(self._reconnect_delay)
      self._reopen()
@@ -203,4 +209,6 @@ def source_config_from_env() -> SourceConfig:
      if kind != "device":
          raise ValueError(f"VIGILO_SOURCE_URI is required when VIGILO_SOURCE_KIND is {kind!r}")
      uri = "0"
+ if kind == "device" and not uri.isdecimal():
+     raise ValueError("VIGILO_SOURCE_URI must be a device number when VIGILO_SOURCE_KIND is 'device'")
  return SourceConfig(kind=kind, uri=uri)  # type: ignore[arg-type]
