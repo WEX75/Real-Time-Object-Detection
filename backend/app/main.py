@@ -64,6 +64,20 @@ DEFAULT_DB_PATH = "vigilo.db"
 FPS_WINDOW_SECONDS = 2.0
 
 
+def _configure_logging() -> None:
+ """Show the app's INFO messages: uvicorn configures only its own loggers.
+
+ The root logger is left alone on purpose. At INFO, httpx logs every URL, and the
+ Telegram ones contain the bot token.
+ """
+ app_logger = logging.getLogger(__package__)
+ if not app_logger.handlers:
+     handler = logging.StreamHandler()
+     handler.setFormatter(logging.Formatter("%(levelname)s:     %(name)s: %(message)s"))
+     app_logger.addHandler(handler)
+     app_logger.setLevel(logging.INFO)
+
+
 class RulePatch(BaseModel):
  """Partial update of a rule."""
 
@@ -300,6 +314,7 @@ def create_app(
 ) -> FastAPI:
  @asynccontextmanager
  async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+     _configure_logging()
      resolved_clock = clock or SystemClock()
      db = Database(db_path or os.environ.get("DATABASE_PATH", DEFAULT_DB_PATH))
      zones = ZoneRepository(db)

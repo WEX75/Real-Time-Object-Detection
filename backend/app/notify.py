@@ -154,6 +154,7 @@ class TelegramNotifier:
      tz_name: str = DEFAULT_TIMEZONE,
      on_action: Callable[[str, int], Any] | None = None,
      poll_timeout: int = 10,
+     retry_seconds: float = 1.0,
  ) -> None:
      self._token = token.strip()
      self._chat_id = chat_id.strip()
@@ -164,10 +165,21 @@ class TelegramNotifier:
      self._tz_name = tz_name
      self._on_action = on_action
      self._poll_timeout = poll_timeout
+     self._retry_seconds = retry_seconds
 
      self._offset = 0
      self._stop_event = threading.Event()
      self._poll_thread: threading.Thread | None = None
+
+ def _describe_error(self, exc: httpx.HTTPError) -> str:
+     """Short reason for the log. Never log the exception itself: its URL contains the bot token."""
+     if isinstance(exc, httpx.HTTPStatusError):
+         try:
+             reason = exc.response.json()["description"]
+         except (ValueError, KeyError, TypeError):
+             reason = exc.response.reason_phrase
+         return f"HTTP {exc.response.status_code}: {reason}"
+     return f"{type(exc).__name__}: {exc}".replace(self._token, "***")
 
  def set_action_handler(self, handler: Callable[[str, int], Any] | None) -> None:
      self._on_action = handler
@@ -208,8 +220,11 @@ class TelegramNotifier:
                  },
              )
          resp.raise_for_status()
-     except Exception:
-         logger.exception("failed to send Telegram notification for incident %s", incident.id)
+         logger.info("Telegram notification sent for incident %s (escalated=%s)", incident.id, escalated)
+     except httpx.HTTPError as exc:
+         logger.error(
+             "failed to send Telegram notification for incident %s: %s", incident.id, self._describe_error(exc)
+         )
 
  def process_update(self, update: dict[str, Any]) -> bool:
      """Handle a single Telegram update dict containing a callback_query."""
@@ -244,8 +259,8 @@ class TelegramNotifier:
                  },
              )
              resp.raise_for_status()
-         except Exception:
-             logger.exception("failed to answer Telegram callback query %s", callback_id)
+         except httpx.HTTPError as exc:
+             logger.error("failed to answer Telegram callback query: %s", self._describe_error(exc))
 
      return True
 
@@ -275,12 +290,20 @@ class TelegramNotifier:
      return handled
 
  def _poll_loop(self) -> None:
+     last_error: str | None = None
      while not self._stop_event.is_set():
          try:
              self.poll_once()
+             last_error = None
+         except httpx.HTTPError as exc:
+             error = self._describe_error(exc)
+             if error != last_error:
+                 logger.error("Telegram polling error, buttons will not work: %s", error)
+             last_error = error
+             self._stop_event.wait(self._retry_seconds)
          except Exception:
-             logger.exception("Telegram polling error")
-             self._stop_event.wait(1.0)
+             logger.exception("Telegram update could not be processed")
+             self._stop_event.wait(self._retry_seconds)
 
  def start(self) -> None:
      if self._poll_thread is not None and self._poll_thread.is_alive():
@@ -314,8 +337,10 @@ def create_notifier(
  )
 
  if not resolved_token.strip() or not resolved_chat.strip():
-     logger.info("Telegram credentials missing; using ConsoleNotifier")
+     logger.warning("notifications: console only, TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is empty")
      return ConsoleNotifier()
+
+ logger.info("notifications: Telegram (escalation contact: %s)", "yes" if resolved_esc.strip() else "no")
 
  return TelegramNotifier(
      token=resolved_token,

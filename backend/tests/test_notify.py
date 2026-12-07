@@ -1,4 +1,5 @@
 import json
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -204,3 +205,61 @@ def test_create_notifier_falls_back_to_console_without_token(monkeypatch: pytest
  monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
  notifier = create_notifier()
  assert isinstance(notifier, ConsoleNotifier)
+
+
+def test_startup_log_says_which_notifier_is_used(caplog: pytest.LogCaptureFixture) -> None:
+ with caplog.at_level(logging.INFO):
+     create_notifier(token="", chat_id="1001", escalation_chat_id="")
+     assert "console only" in caplog.text
+     assert "TELEGRAM_BOT_TOKEN" in caplog.text
+     caplog.clear()
+
+     notifier = create_notifier(token="123456:SECRET", chat_id="1001", escalation_chat_id="2002")
+     assert isinstance(notifier, TelegramNotifier)
+     assert "Telegram" in caplog.text
+     assert "SECRET" not in caplog.text
+     notifier.stop()
+
+
+def test_telegram_errors_are_logged_without_the_token(caplog: pytest.LogCaptureFixture) -> None:
+ """The bot token is part of the request URL, which httpx puts in its error messages."""
+
+ def refuse(request: httpx.Request) -> httpx.Response:
+     return httpx.Response(400, json={"ok": False, "description": "Bad Request: chat not found"})
+
+ def unreachable(request: httpx.Request) -> httpx.Response:
+     raise httpx.ConnectError(f"cannot reach {request.url}", request=request)
+
+ for handler, reason in ((refuse, "chat not found"), (unreachable, "ConnectError")):
+     caplog.clear()
+     notifier = TelegramNotifier(
+         token="123456:SECRET",
+         chat_id="1001",
+         client=httpx.Client(transport=httpx.MockTransport(handler)),
+     )
+     notifier.notify_incident(sample_incident(), snapshot=b"jpeg")
+     notifier.process_update({"callback_query": {"id": "cb-1", "data": "ack:1"}})
+     assert caplog.text.count(reason) == 2
+     assert "SECRET" not in caplog.text
+
+
+def test_polling_error_is_logged_once_and_without_the_token(caplog: pytest.LogCaptureFixture) -> None:
+ calls = 0
+
+ def handler(request: httpx.Request) -> httpx.Response:
+     nonlocal calls
+     calls += 1
+     if calls == 3:
+         notifier._stop_event.set()
+     return httpx.Response(401, json={"ok": False, "description": "Unauthorized"})
+
+ notifier = TelegramNotifier(
+     token="123456:SECRET",
+     chat_id="1001",
+     client=httpx.Client(transport=httpx.MockTransport(handler)),
+     retry_seconds=0.0,
+ )
+ notifier._poll_loop()
+ assert calls == 3
+ assert caplog.text.count("Unauthorized") == 1
+ assert "SECRET" not in caplog.text
