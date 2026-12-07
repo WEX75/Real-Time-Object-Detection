@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from collections.abc import Callable, Iterable
-from typing import Any, Protocol
+from typing import Any, Protocol, get_args
 
 import cv2
 import numpy as np
 
-from .schemas import SourceConfig
+from .schemas import SourceConfig, SourceKind
 
 logger = logging.getLogger(__name__)
 
@@ -190,3 +191,16 @@ def create_video_source(
  if config.kind == "device":
      return DeviceSource(config.uri, capture_factory=capture_factory)
  raise ValueError(f"unsupported video source kind: {config.kind!r}")
+
+
+def source_config_from_env() -> SourceConfig:
+ """Source used when none is saved: VIGILO_SOURCE_KIND / VIGILO_SOURCE_URI, default device 0."""
+ kind = os.environ.get("VIGILO_SOURCE_KIND", "").strip() or "device"
+ uri = os.environ.get("VIGILO_SOURCE_URI", "").strip()
+ if kind not in get_args(SourceKind):
+     raise ValueError(f"VIGILO_SOURCE_KIND must be one of {', '.join(get_args(SourceKind))}, got {kind!r}")
+ if not uri:
+     if kind != "device":
+         raise ValueError(f"VIGILO_SOURCE_URI is required when VIGILO_SOURCE_KIND is {kind!r}")
+     uri = "0"
+ return SourceConfig(kind=kind, uri=uri)  # type: ignore[arg-type]

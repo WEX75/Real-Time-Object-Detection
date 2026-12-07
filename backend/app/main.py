@@ -54,7 +54,7 @@ from .schemas import (
 from .security import DEFAULT_CAMERA_OFFLINE_SECONDS, SecurityEngine
 from .snapshots import SnapshotStore
 from .tracker import FRAME_HEIGHT, FRAME_WIDTH, PersonTracker, Tracker, annotate_frame, encode_jpeg, letterbox_640x480
-from .video import VideoSource, create_video_source
+from .video import VideoSource, create_video_source, source_config_from_env
 
 logger = logging.getLogger(__name__)
 
@@ -296,12 +296,11 @@ def create_app(
 
      active_source = source
      if active_source is None:
-         saved_source = settings.get_source()
-         if saved_source is not None:
-             try:
-                 active_source = source_factory(saved_source)
-             except Exception:
-                 logger.exception("failed to open saved video source %s", saved_source)
+         try:
+             active_source = source_factory(settings.get_source() or source_config_from_env())
+         except Exception:
+             # The URI may hold camera credentials, so it is not logged.
+             logger.exception("failed to open the initial video source")
 
      def handle_telegram_action(action: str, incident_id: int) -> None:
          now = resolved_clock.now()
