@@ -5,7 +5,6 @@ import EventLog from './components/EventLog';
 import StatsDropdown from './components/StatsDropdown';
 import ArmingPanel from './components/ArmingPanel';
 import SourcePanel from './components/SourcePanel';
-import { deblocheazaSunetul } from './soundAlert';
 import { useStore } from './store';
 
 function App() {
@@ -14,14 +13,15 @@ function App() {
   const { fps, people } = useStore((state) => state.status);
   const error = useStore((state) => state.error);
   const dismissError = useStore((state) => state.dismissError);
+  const unlockSound = useStore((state) => state.unlockSound);
 
   useEffect(() => connect(), [connect]);
 
   // Browsers keep audio blocked until the first click in the page.
   useEffect(() => {
-    window.addEventListener('pointerdown', deblocheazaSunetul, { once: true });
-    return () => window.removeEventListener('pointerdown', deblocheazaSunetul);
-  }, []);
+    window.addEventListener('pointerdown', unlockSound, { once: true });
+    return () => window.removeEventListener('pointerdown', unlockSound);
+  }, [unlockSound]);
 
   let stare = { text: 'Server oprit', culoare: 'bg-rose-500' };
   if (connected && fps > 0) stare = { text: `Cameră activă: ${fps} fps, persoane: ${people}`, culoare: 'bg-emerald-500 animate-pulse' };

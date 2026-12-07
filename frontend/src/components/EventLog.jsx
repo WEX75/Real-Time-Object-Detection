@@ -1,6 +1,7 @@
 import React from 'react';
 import { backendUrl } from '../api';
-import { describeRule, ruleLabel } from '../mapping';
+import { describeRule, ruleLabel, whyNoAlerts } from '../mapping';
+import { redaAlarmaSonora } from '../soundAlert';
 import { useStore } from '../store';
 
 const STATUS_LABELS = {
@@ -85,6 +86,15 @@ export default function EventLog() {
   const zoneDesenate = useStore((state) => state.zoneDesenate);
   const stergeRegula = useStore((state) => state.stergeRegula);
   const incidents = useStore((state) => state.incidents);
+  const arming = useStore((state) => state.arming);
+  const armedNow = useStore((state) => state.status.armed_now);
+  const connected = useStore((state) => state.connected);
+  const soundReady = useStore((state) => state.soundReady);
+
+  const warnings = [
+    connected && arming && whyNoAlerts(reguliActive, arming, armedNow),
+    !soundReady && 'Sunetul este blocat de browser până la primul click în pagină.',
+  ].filter(Boolean);
 
   return (
     <div className="flex flex-col gap-6">
@@ -147,14 +157,28 @@ export default function EventLog() {
             <span className="w-2 h-5 bg-amber-400 rounded-sm"></span>
             Alerte Live
           </h2>
-          <span className="text-xs bg-slate-700 text-slate-300 px-2 py-0.5 rounded-full">
-            {incidents.length}
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={redaAlarmaSonora}
+              className="text-xs bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 px-2.5 py-1 rounded-md font-medium transition cursor-pointer"
+            >
+              Testează sunetul
+            </button>
+            <span className="text-xs bg-slate-700 text-slate-300 px-2 py-0.5 rounded-full">
+              {incidents.length}
+            </span>
+          </div>
         </div>
+
+        {warnings.map((warning) => (
+          <p key={warning} className="text-xs text-amber-300 bg-amber-950/30 border border-amber-500/30 rounded-lg px-3 py-2 mb-2">
+            {warning}
+          </p>
+        ))}
 
         {incidents.length === 0 ? (
           <p className="text-sm text-slate-400 italic py-3 text-center border border-dashed border-slate-700 rounded-lg">
-            Niciun incident. Alertele apar doar cât sistemul este armat.
+            Niciun incident.
           </p>
         ) : (
           <ul className="space-y-2 max-h-96 overflow-y-auto pr-1">

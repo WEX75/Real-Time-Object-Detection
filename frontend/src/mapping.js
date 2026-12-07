@@ -94,3 +94,14 @@ export function countIncidents(incidents) {
   }
   return [...counts.values()].sort((a, b) => b.total - a.total);
 }
+
+/** Why a person in a zone would not raise an alert right now, or null if it would. */
+export function whyNoAlerts(rules, arming, armedNow) {
+  if (!rules.some((rule) => rule.enabled)) {
+    return 'Nu poate suna nimic: nu există nicio regulă activă. Zonele singure nu dau alerte.';
+  }
+  if (armedNow) return null;
+  return arming.mode === 'schedule'
+    ? `Nu poate suna nimic acum: sistemul se armează la ${arming.schedule.start}.`
+    : 'Nu poate suna nimic acum: sistemul este dezarmat.';
+}

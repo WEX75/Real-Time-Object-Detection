@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   buildRule,
+  whyNoAlerts,
   countIncidents,
   describeRule,
   isNewHighIncident,
@@ -98,4 +99,14 @@ test('incidents are counted per zone and rule type', () => {
     ['Intrare', 'group', 1],
     ['Camera', 'camera_offline', 1],
   ]);
+});
+
+test('the page explains why no alert can fire', () => {
+  const rule = { enabled: true };
+  const schedule = { start: '22:00', end: '07:00' };
+  assert.match(whyNoAlerts([], { mode: 'armed', schedule }, true), /nicio regulă/);
+  assert.match(whyNoAlerts([{ enabled: false }], { mode: 'armed', schedule }, true), /nicio regulă/);
+  assert.match(whyNoAlerts([rule], { mode: 'disarmed', schedule }, false), /dezarmat/);
+  assert.match(whyNoAlerts([rule], { mode: 'schedule', schedule }, false), /22:00/);
+  assert.equal(whyNoAlerts([rule], { mode: 'schedule', schedule }, true), null);
 });

@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { apiService } from './api';
 import { connectEvents } from './events';
 import { isNewHighIncident, MAX_INCIDENTS, mergeIncidents, zoneFromApi } from './mapping';
-import { redaAlarmaSonora } from './soundAlert';
+import { deblocheazaSunetul, redaAlarmaSonora } from './soundAlert';
 
 const OFFLINE_STATUS = { fps: 0, people: 0, armed_now: false };
 
@@ -49,6 +49,12 @@ export const useStore = create((set, get) => {
     connectionId: 0, // grows on every reconnect, so the video feed is reopened too
     loaded: false,
     error: null,
+    soundReady: false, // browsers block audio until the first click in the page
+
+    unlockSound: async () => {
+      await deblocheazaSunetul();
+      set({ soundReady: true });
+    },
 
     connect: () => connectEvents({
       onOpen: () => {
