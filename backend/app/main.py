@@ -77,6 +77,7 @@ class RulePatch(BaseModel):
 @dataclass
 class RuntimeStats:
  fps: float = 0.0
+ infer_ms: float = 0.0
  people: int = 0
  latest_jpeg: bytes | None = None
 
@@ -162,6 +163,7 @@ class PipelineRunner:
      with self._lock:
          return RuntimeStats(
              fps=self._stats.fps,
+             infer_ms=self._stats.infer_ms,
              people=self._stats.people,
              latest_jpeg=self._stats.latest_jpeg,
          )
@@ -199,7 +201,9 @@ class PipelineRunner:
      start_t = time.perf_counter()
      tracker = self._ensure_tracker()
      boxed = letterbox_640x480(frame)
+     infer_start = time.perf_counter()
      tracks = tracker.track(boxed)
+     infer_ms = (time.perf_counter() - infer_start) * 1000.0
      annotated = annotate_frame(boxed, tracks)
      jpeg = encode_jpeg(annotated)
      elapsed = max(1e-6, time.perf_counter() - start_t)
@@ -208,6 +212,9 @@ class PipelineRunner:
      with self._lock:
          inst_fps = min(60.0, 1.0 / elapsed)
          self._stats.fps = round(inst_fps if self._stats.fps == 0.0 else (0.8 * self._stats.fps + 0.2 * inst_fps), 1)
+         self._stats.infer_ms = round(
+             infer_ms if self._stats.infer_ms == 0.0 else (0.8 * self._stats.infer_ms + 0.2 * infer_ms), 1
+         )
          self._stats.people = people_count
          self._stats.latest_jpeg = jpeg
 
@@ -372,6 +379,7 @@ def create_app(
          "source": src.model_dump() if src is not None else None,
          "detector": p.tracker_name,
          "fps": stats.fps,
+         "infer_ms": stats.infer_ms,
          "armed_now": p.arming.is_armed(p.clock.now()),
      }
 

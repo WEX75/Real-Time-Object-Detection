@@ -1,3 +1,4 @@
+import time
 from pathlib import Path
 
 import numpy as np
@@ -119,3 +120,25 @@ def test_incident_lifecycle_and_snapshot_endpoints(tmp_path: Path) -> None:
      ack_resp = client.post(f"/api/incidents/{inc_id}/ack")
      assert ack_resp.status_code == 200
      assert ack_resp.json()["status"] == "acknowledged"
+
+
+def test_health_reports_inference_time(tmp_path: Path) -> None:
+ class SlowTracker(FakeTracker):
+     def track(self, frame: np.ndarray) -> list[Track]:
+         time.sleep(0.02)
+         return super().track(frame)
+
+ app = create_app(
+     source=FakeSource([blank_frame()]),
+     tracker=SlowTracker(),
+     db_path=tmp_path / "vigilo.db",
+     clock=FakeClock(),
+     notifier=FakeNotifier(),
+     snapshot_dir=tmp_path / "snaps",
+     auto_start=False,
+ )
+
+ with TestClient(app) as client:
+     assert client.get("/api/health").json()["infer_ms"] == 0.0
+     app.state.pipeline.step_once()
+     assert client.get("/api/health").json()["infer_ms"] >= 20.0
