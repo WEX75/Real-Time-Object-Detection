@@ -3,6 +3,8 @@ import VisionViewport from './components/VisionViewport';
 import ControlPanel from './components/ControlPanel';
 import EventLog from './components/EventLog';
 import StatsDropdown from './components/StatsDropdown';
+import ArmingPanel from './components/ArmingPanel';
+import SourcePanel from './components/SourcePanel';
 import { deblocheazaSunetul } from './soundAlert';
 import { useStore } from './store';
 
@@ -57,9 +59,11 @@ function App() {
       <main className="max-w-6xl mx-auto flex flex-col lg:flex-row gap-8 justify-center items-start">
         <div className="flex flex-col gap-6">
           <VisionViewport />
+          <SourcePanel />
         </div>
         
         <div className="w-full lg:w-96 flex flex-col gap-6 text-slate-900">
+          <ArmingPanel />
           <ControlPanel />
           <EventLog />
         </div>
