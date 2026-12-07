@@ -6,14 +6,16 @@ services:
     volumes:
       - ./backend:/app
       - model_cache:/root/.cache
-      # Outside /app, so Docker does not create a root-owned backend/snapshots on the host.
-      - vigilo_snapshots:/data/snapshots
+      # Database and snapshots stay outside /app, so the container never leaves
+      # root-owned files in backend/ that would break a native run.
+      - vigilo_data:/data
     env_file:
       - path: .env
         required: false
     environment:
       PYTHONUNBUFFERED: "1"
-      DATABASE_PATH: /app/vigilo.db
+      PYTHONDONTWRITEBYTECODE: "1"
+      DATABASE_PATH: /data/vigilo.db
       SNAPSHOT_DIR: /data/snapshots
     # Linux only: uncomment to give the container the laptop webcam.
     # devices:
@@ -31,4 +33,4 @@ services:
 
 volumes:
   model_cache:
-  vigilo_snapshots:
+  vigilo_data:
