@@ -122,7 +122,7 @@ Evaluated only while armed.
 - intrusion: anyone in the zone for at least seconds (default 2). Meant for indoor zones.
 - camera_offline: no frame for at least 30 s while armed.
 
-Shared behavior: 1 s debounce, aggregation of rules into one open incident per zone, 5 min cooldown, 1 h snooze, escalation to the second contact after 3 min without acknowledgement, one bus event per transition and never one per frame.
+Shared behavior: 1 s debounce, aggregation of rules into one open incident per zone, 5 min cooldown after an incident is acknowledged or marked as a false alarm (only for the same rule types in that zone, so a group still alerts after a loiter), 1 h snooze (the whole zone), escalation to the second contact after 3 min without acknowledgement, one bus event per transition and never one per frame.
 
 ## 7. The camera: HomeGuard HGWOB-256
 

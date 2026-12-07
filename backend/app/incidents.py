@@ -43,7 +43,8 @@ class IncidentManager:
      self._lock = threading.Lock()
      self._active_by_zone: dict[str | None, int] = {}
      self._opened_ts: dict[int, float] = {}
-     self._cooldown_until: dict[str | None, float] = {}
+     # Keyed by (zone, rule type): after a loiter is acknowledged, a group still alerts.
+     self._cooldown_until: dict[tuple[str | None, str], float] = {}
      self._snoozed_until: dict[str | None, float] = {}
 
      for existing in reversed(self._repo.recent(limit=200)):
@@ -61,6 +62,8 @@ class IncidentManager:
 
      with self._lock:
          if now < self._snoozed_until.get(hit.zone_id, 0.0):
+             return None
+         if now < self._cooldown_until.get((hit.zone_id, hit.rule_type), 0.0):
              return None
 
          active_id = self._active_by_zone.get(hit.zone_id)
@@ -84,9 +87,6 @@ class IncidentManager:
                  self._active_by_zone.pop(hit.zone_id, None)
 
          if to_publish is None:
-             if now < self._cooldown_until.get(hit.zone_id, 0.0):
-                 return None
-
              opened_at = datetime.fromtimestamp(now, tz=timezone.utc)
              incident = self._repo.create(
                  opened_at=opened_at,
@@ -134,7 +134,8 @@ class IncidentManager:
          if snooze:
              self._snoozed_until[current.zone_id] = now + self._snooze_seconds
          else:
-             self._cooldown_until[current.zone_id] = now + self._cooldown_seconds
+             for rule_type in current.rule_types:
+                 self._cooldown_until[current.zone_id, rule_type] = now + self._cooldown_seconds
 
      self._publish("incident_updated", updated)
      return updated
