@@ -48,7 +48,11 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Install dependencies and build
-        run: |
-          npm install
-          npm run build
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run frontend tests
+        run: npm test
+
+      - name: Build
+        run: npm run build

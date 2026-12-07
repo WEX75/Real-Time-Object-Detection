@@ -134,3 +134,67 @@ def test_snapshot_saved_only_on_incident_and_purged_after_retention(tmp_path: Pa
  assert len(deleted) == 1
  assert list(snap_dir.glob("*.jpg")) == []
  db.close()
+
+
+def test_cooldown_blocks_only_the_acknowledged_rule_types(tmp_path: Path) -> None:
+ clock = FakeClock()
+ db = Database(tmp_path / "vigilo.db")
+ bus = InProcessEventBus()
+ events: list[str] = []
+ bus.subscribe(INCIDENTS_TOPIC, lambda message: events.append(message["type"]))
+ mgr = IncidentManager(IncidentRepository(db), bus=bus, cooldown_seconds=300.0)
+
+ loiter = mgr.handle_hit(make_hit(rule_type="loiter"), clock.now())
+ assert loiter is not None
+ mgr.acknowledge(loiter.id, clock.now())
+
+ clock.advance(10.0)
+ assert mgr.handle_hit(make_hit(rule_type="loiter"), clock.now()) is None
+
+ group = mgr.handle_hit(make_hit(rule_type="group", severity="low", people_count=3), clock.now())
+ assert group is not None
+ assert group.id != loiter.id
+ assert group.rule_types == ["group"]
+
+ # Loiter is still in cooldown, so it must not change the new incident either.
+ assert mgr.handle_hit(make_hit(rule_type="loiter", severity="high"), clock.now()) is None
+ assert events == ["incident_opened", "incident_updated", "incident_opened"]
+
+ clock.advance(290.0)
+ merged = mgr.handle_hit(make_hit(rule_type="loiter", severity="high"), clock.now())
+ assert merged is not None
+ assert merged.id == group.id
+ assert merged.rule_types == ["group", "loiter"]
+ db.close()
+
+
+def test_cooldown_covers_every_rule_type_of_the_acknowledged_incident(tmp_path: Path) -> None:
+ clock = FakeClock()
+ db = Database(tmp_path / "vigilo.db")
+ mgr = IncidentManager(IncidentRepository(db), cooldown_seconds=300.0)
+
+ incident = mgr.handle_hit(make_hit(rule_type="loiter"), clock.now())
+ assert incident is not None
+ mgr.handle_hit(make_hit(rule_type="group"), clock.now())
+ mgr.acknowledge(incident.id, clock.now())
+
+ clock.advance(10.0)
+ assert mgr.handle_hit(make_hit(rule_type="loiter"), clock.now()) is None
+ assert mgr.handle_hit(make_hit(rule_type="group"), clock.now()) is None
+ other_zone = mgr.handle_hit(make_hit(zone_id="z-in", zone_name="Interior", rule_type="loiter"), clock.now())
+ assert other_zone is not None
+ db.close()
+
+
+def test_snooze_still_silences_every_rule_type_of_the_zone(tmp_path: Path) -> None:
+ clock = FakeClock()
+ db = Database(tmp_path / "vigilo.db")
+ mgr = IncidentManager(IncidentRepository(db), snooze_seconds=3600.0)
+
+ incident = mgr.handle_hit(make_hit(rule_type="loiter"), clock.now())
+ assert incident is not None
+ mgr.snooze(incident.id, clock.now())
+
+ clock.advance(10.0)
+ assert mgr.handle_hit(make_hit(rule_type="group"), clock.now()) is None
+ db.close()

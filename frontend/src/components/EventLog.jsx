@@ -1,43 +1,101 @@
 import React from 'react';
-import { useStore } from '../store';
+import { backendUrl } from '../api';
+import { describeRule, formatDuration, ruleLabel, whyNoAlerts } from '../mapping';
 import { redaAlarmaSonora } from '../soundAlert';
+import { useStore } from '../store';
+
+const STATUS_LABELS = {
+  open: 'Deschis',
+  escalated: 'Escaladat',
+  acknowledged: 'Preluat',
+  false_alarm: 'Alarmă falsă',
+  closed: 'Închis',
+};
+
+// Same actions and wording as the Telegram buttons.
+const actionsFor = (snoozeSeconds) => [
+  { action: 'ack', label: 'Mă ocup' },
+  { action: 'false_alarm', label: 'Alarmă falsă' },
+  { action: 'snooze', label: `Ignoră ${formatDuration(snoozeSeconds)}` },
+];
+
+const formatTime = (isoDate) => new Date(isoDate).toLocaleString('ro-RO', {
+  day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+});
+
+function IncidentItem({ incident }) {
+  const resolveIncident = useStore((state) => state.resolveIncident);
+  const snoozeSeconds = useStore((state) => state.status.snooze_seconds);
+  const critica = incident.severity === 'high';
+  const activ = incident.status === 'open' || incident.status === 'escalated';
+  const snapshotUrl = incident.snapshot_url && backendUrl(incident.snapshot_url);
+
+  return (
+    <li
+      className={`p-2.5 rounded-lg text-xs border ${
+        critica
+          ? 'bg-rose-950/50 border-rose-500/50'
+          : 'bg-amber-950/30 border-amber-500/30'
+      } ${activ ? '' : 'opacity-60'}`}
+    >
+      <div className="flex gap-3">
+        {snapshotUrl && (
+          <a href={snapshotUrl} target="_blank" rel="noreferrer" title="Deschide poza" className="shrink-0">
+            <img
+              src={snapshotUrl}
+              alt={`Poza incidentului ${incident.id}`}
+              loading="lazy"
+              className="w-24 h-[72px] object-contain bg-black rounded border border-slate-600"
+            />
+          </a>
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex justify-between gap-2">
+            <span className={`font-bold uppercase ${critica ? 'text-rose-400' : 'text-amber-400'}`}>
+              {incident.rule_types.map(ruleLabel).join(', ')}
+            </span>
+            <span className="text-slate-300 shrink-0">{STATUS_LABELS[incident.status]}</span>
+          </div>
+          {incident.zone_name && (
+            <div className="text-slate-200">
+              Zona <strong className={critica ? 'text-rose-300' : 'text-sky-300'}>{incident.zone_name}</strong>
+              , persoane: {incident.people_count}
+            </div>
+          )}
+          <div className="text-slate-400">{formatTime(incident.opened_at)}</div>
+        </div>
+      </div>
+      {activ && (
+        <div className="flex gap-1.5 mt-2">
+          {actionsFor(snoozeSeconds).map(({ action, label }) => (
+            <button
+              key={action}
+              onClick={() => resolveIncident(incident.id, action)}
+              className="flex-1 bg-slate-700 hover:bg-slate-600 text-slate-200 px-2 py-1 rounded-md font-medium transition cursor-pointer"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+    </li>
+  );
+}
 
 export default function EventLog() {
   const reguliActive = useStore((state) => state.reguliActive);
   const zoneDesenate = useStore((state) => state.zoneDesenate);
   const stergeRegula = useStore((state) => state.stergeRegula);
-  const alerteLive = useStore((state) => state.alerteLive);
-  const adaugaAlerta = useStore((state) => state.adaugaAlerta);
-  const golesteAlerte = useStore((state) => state.golesteAlerte);
+  const incidents = useStore((state) => state.incidents);
+  const arming = useStore((state) => state.arming);
+  const armedNow = useStore((state) => state.status.armed_now);
+  const connected = useStore((state) => state.connected);
+  const soundReady = useStore((state) => state.soundReady);
 
-  const gasesteZona = (idZona) => {
-    return zoneDesenate.find(z => z.id.toString() === idZona.toString());
-  };
-
-  const handleSimuleazaAlerta = () => {
-    if (reguliActive.length === 0) {
-      alert("Creează mai întâi cel puțin o regulă pentru a putea simula o detecție!");
-      return;
-    }
-
-    const regulaAleatorie = reguliActive[Math.floor(Math.random() * reguliActive.length)];
-    const zonaGasita = gasesteZona(regulaAleatorie.zonaId);
-    const esteCritica = zonaGasita?.tip === 'interzisa';
-    const oraCurenta = new Date().toLocaleTimeString('ro-RO', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-
-    if (esteCritica) {
-      redaAlarmaSonora();
-    }
-
-    adaugaAlerta({
-      id: Date.now(),
-      obiect: regulaAleatorie.obiect,
-      zona: zonaGasita ? zonaGasita.nume : 'Zonă necunoscută',
-      critica: esteCritica,
-      ora: oraCurenta,
-      incredere: Math.floor(Math.random() * (98 - 82 + 1)) + 82
-    });
-  };
+  const warnings = [
+    connected && arming && whyNoAlerts(reguliActive, arming, armedNow),
+    !soundReady && 'Sunetul este blocat de browser până la primul click în pagină.',
+  ].filter(Boolean);
 
   return (
     <div className="flex flex-col gap-6">
@@ -61,7 +119,7 @@ export default function EventLog() {
         ) : (
           <ul className="space-y-2 max-h-44 overflow-y-auto pr-1">
             {reguliActive.map((regula) => {
-              const zona = gasesteZona(regula.zonaId);
+              const zona = zoneDesenate.find((z) => z.id === regula.zone_id);
               const esteInterzisa = zona?.tip === 'interzisa';
               return (
                 <li 
@@ -71,11 +129,12 @@ export default function EventLog() {
                   <div className="flex items-start gap-2">
                     <span className={esteInterzisa ? "text-rose-400 mt-0.5" : "text-emerald-400 mt-0.5"}>●</span>
                     <div>
-                      <strong className="text-emerald-400 font-semibold">{regula.obiect}</strong>
+                      <strong className="text-emerald-400 font-semibold">{ruleLabel(regula.type)}</strong>
                       <span className="text-slate-400"> → </span>
                       <strong className={esteInterzisa ? "text-rose-400 font-semibold" : "text-sky-400 font-semibold"}>
                         {zona ? zona.nume : 'Zonă necunoscută'}
                       </strong>
+                      <div className="text-xs text-slate-400">{describeRule(regula)}</div>
                     </div>
                   </div>
                   <button
@@ -99,54 +158,32 @@ export default function EventLog() {
             <span className="w-2 h-5 bg-amber-400 rounded-sm"></span>
             Alerte Live
           </h2>
-          <div className="flex gap-2">
+          <div className="flex items-center gap-2">
             <button
-              onClick={handleSimuleazaAlerta}
+              onClick={redaAlarmaSonora}
               className="text-xs bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 px-2.5 py-1 rounded-md font-medium transition cursor-pointer"
             >
-              ⚡ Simulează
+              Testează sunetul
             </button>
-            {alerteLive.length > 0 && (
-              <button
-                onClick={golesteAlerte}
-                className="text-xs bg-slate-700 hover:bg-slate-600 text-slate-300 px-2 py-1 rounded-md transition cursor-pointer"
-              >
-                Curăță
-              </button>
-            )}
+            <span className="text-xs bg-slate-700 text-slate-300 px-2 py-0.5 rounded-full">
+              {incidents.length}
+            </span>
           </div>
         </div>
 
-        {alerteLive.length === 0 ? (
+        {warnings.map((warning) => (
+          <p key={warning} className="text-xs text-amber-300 bg-amber-950/30 border border-amber-500/30 rounded-lg px-3 py-2 mb-2">
+            {warning}
+          </p>
+        ))}
+
+        {incidents.length === 0 ? (
           <p className="text-sm text-slate-400 italic py-3 text-center border border-dashed border-slate-700 rounded-lg">
-            Nicio detecție înregistrată. Apasă „Simulează” pentru test.
+            Niciun incident.
           </p>
         ) : (
-          <ul className="space-y-2 max-h-52 overflow-y-auto pr-1">
-            {alerteLive.map((alerta) => (
-              <li 
-                key={alerta.id}
-                className={`p-2.5 rounded-lg text-xs flex justify-between items-center border ${
-                  alerta.critica 
-                    ? 'bg-rose-950/50 border-rose-500/50' 
-                    : 'bg-amber-950/30 border-amber-500/30'
-                }`}
-              >
-                <div>
-                  <span className={`font-bold uppercase mr-1.5 ${alerta.critica ? 'text-rose-400' : 'text-amber-400'}`}>
-                    {alerta.critica ? '🔊 [INTRUZIUNE]' : '[ALERTĂ]'}
-                  </span>
-                  <span className="text-slate-200">
-                    Detectat <strong className="text-white">{alerta.obiect}</strong> în{' '}
-                    <strong className={alerta.critica ? 'text-rose-300' : 'text-sky-300'}>{alerta.zona}</strong>
-                  </span>
-                </div>
-                <div className="text-right text-slate-400 shrink-0 ml-2">
-                  <div>{alerta.ora}</div>
-                  <div className="text-[10px] text-emerald-400">{alerta.incredere}% conf.</div>
-                </div>
-              </li>
-            ))}
+          <ul className="space-y-2 max-h-96 overflow-y-auto pr-1">
+            {incidents.map((incident) => <IncidentItem key={incident.id} incident={incident} />)}
           </ul>
         )}
       </div>

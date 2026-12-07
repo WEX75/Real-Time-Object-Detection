@@ -47,13 +47,13 @@ This is a Fundamentele Ingineriei Software (FIS) course project at FMI, Universi
 
 | Area | State |
 | --- | --- |
-| backend/ | Done by Andrei (PR #1, 28 Nov). FastAPI, sqlite3 repositories, security engine, incidents, snapshots, Telegram notifier, video sources, person tracker, MJPEG feed, WebSocket. 14 modules, about 3,700 lines with tests. pytest -m "not model": 81 passed, 1 deselected (the deselected one loads the real model). |
-| backend/app/ | main.py (create_app + lifespan, routes), schemas.py, video.py (RtspSource, FileSource, DeviceSource, FakeSource), tracker.py (yolo11n + ByteTrack, lazy import), zones.py, schedule.py, security.py, incidents.py, snapshots.py, notify.py, events.py, database.py, clock.py. |
+| backend/ | Done by Andrei (PR #1, 28 Nov). FastAPI, sqlite3 repositories, security engine, incidents, snapshots, Telegram notifier, video sources, person tracker, MJPEG feed, WebSocket. 16 modules, about 3,700 lines with tests. pytest -m "not model": 120 passed, 1 deselected (the deselected one loads the real model). |
+| backend/app/ | main.py (create_app + lifespan, routes), schemas.py, video.py (RtspSource, FileSource, DeviceSource, FakeSource), tracker.py (yolo11n + ByteTrack, lazy import), zones.py, schedule.py, security.py, incidents.py, snapshots.py, notify.py, events.py, database.py, origins.py, durations.py, clock.py. |
 | docs/ | ADR-001, ADR-002 (Konva + Zustand), ADR-003 (security pivot, server-side video, sqlite3, Telegram). Existing ADRs are in Romanian; new ADRs may be Romanian too, to match. Next one is ADR-004. |
-| frontend/ | React 18 + Vite + Tailwind (dark) + Konva + Zustand, by Carol. Looks good, keep it. Still not connected to the backend: src/api.js has USE_MOCK = true, EventLog.jsx generates random fake alerts, zones are rectangles in 640x480 stage pixels with tip: 'normala' \| 'interzisa', the viewport uses object-cover, and the UI contains emoji. |
-| .env.example | TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_ESCALATION_CHAT_ID, VIGILO_CONF, VIGILO_SOURCE_KIND, VIGILO_SOURCE_URI, SNAPSHOT_RETENTION_DAYS. .env is in .gitignore. |
-| docker-compose.yml | backend on 8000 (with env_file: .env, model cache and snapshot volumes), frontend on 5173, both published only on 127.0.0.1 because the API has no authentication. The webcam mapping /dev/video0:/dev/video0 is a commented example for Linux. |
-| .github/workflows/ci.yml | Runs pytest -m "not model" -v and npm run build. |
+| frontend/ | React 18 + Vite + Tailwind (dark) + Konva + Zustand, by Carol. Looks good, keep it. Connected to the backend: api.js (REST), events.js (WebSocket with reconnect), store.js (Zustand), mapping.js (pure conversions: 640x480 stage pixels to normalized rect, tip to kind, rule form to API body), tested with npm test (node --test, no extra dependency). Panels: viewport and zones, source, arming, rules, incidents. The dev server listens only on 127.0.0.1. |
+| .env.example | TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_ESCALATION_CHAT_ID, VIGILO_CONF, VIGILO_SOURCE_KIND, VIGILO_SOURCE_URI, SNAPSHOT_RETENTION_DAYS, VIGILO_CORS_ORIGINS, VIGILO_ALLOWED_HOSTS, and the four alert durations from section 6. The real file is .env in the repository root, never in backend/ or frontend/. .env is in .gitignore. |
+| docker-compose.yml | backend on 8000 (with env_file: .env, a model cache volume and a /data volume with the SQLite database and the snapshots, separate from a native run), frontend on 5173 (nginx with the built page, no hot reload), both published only on 127.0.0.1 because the API has no authentication. The webcam mapping /dev/video0:/dev/video0 is a commented example for Linux. |
+| .github/workflows/ci.yml | Runs pytest -m "not model" -v, npm test and npm run build. |
 | .claude/settings.json | Already added. Turns off AI attribution in commits and pull requests. |
 | README.md | Outdated: still describes the old browser-webcam object detection. |
 | eval/ | Does not exist yet. |
@@ -108,6 +108,8 @@ REST, all under /api:
 
 WebSocket /ws/events: server to client JSON, {"type": "incident", "incident": {...}} and {"type": "status", ...}.
 
+Browser requests (REST and WebSocket) are accepted only from VIGILO_CORS_ORIGINS, by default the frontend on port 5173; a foreign Origin gets 403. This includes "Try it out" for POST and PUT in /docs, unless http://localhost:8000 is added to the list. The Host header must be in VIGILO_ALLOWED_HOSTS (default localhost and 127.0.0.1, against DNS rebinding), otherwise the answer is 400.
+
 Before changing the contract, read backend/app/main.py and schemas.py; they are the source of truth. Do not break existing tests.
 
 ## 6. Security rules (implemented in security.py and incidents.py)
@@ -116,11 +118,11 @@ Evaluated only while armed.
 
 - loiter: the same track stays in a forbidden zone for at least seconds (default 60, demo 15).
 - group: at least min_people distinct tracks in the zone at once for at least seconds (default 3 people, 10 s).
-- repeated_entries: at least entries entries into the zone within window_seconds (default 3 in 600 s). Counts entries, not IDs, because ByteTrack gives a new ID to someone who leaves the frame and comes back.
+- repeated_entries: at least entries entries into the zone within window_seconds (default 3 in 600 s). Counts entries, not IDs, because ByteTrack gives a new ID to someone who leaves the frame and comes back. Only outside-to-inside transitions while armed count: people already inside when the system becomes armed, or whose ID changes inside the zone, are not entries.
 - intrusion: anyone in the zone for at least seconds (default 2). Meant for indoor zones.
 - camera_offline: no frame for at least 30 s while armed.
 
-Shared behavior: 1 s debounce, aggregation of rules into one open incident per zone, 5 min cooldown, 1 h snooze, escalation to the second contact after 3 min without acknowledgement, one bus event per transition and never one per frame.
+Shared behavior: 1 s debounce, aggregation of rules into one open incident per zone, 5 min cooldown after an incident is acknowledged or marked as a false alarm (only for the same rule types in that zone, so a group still alerts after a loiter), 1 h snooze (the whole zone), escalation to the second contact after 3 min without acknowledgement, one bus event per transition and never one per frame. The durations come from .env: VIGILO_COOLDOWN_SECONDS, VIGILO_SNOOZE_SECONDS, VIGILO_ESCALATION_SECONDS, VIGILO_CAMERA_OFFLINE_SECONDS; the backend prints them at start.
 
 ## 7. The camera: HomeGuard HGWOB-256
 
@@ -164,7 +166,7 @@ python -m uvicorn app.main:app --reload --env-file ../.env
 
 Windows (PowerShell): same, with `py -3.10 -m venv .venv` and `.\.venv\Scripts\Activate.ps1`.
 
-`--env-file` works because uvicorn[standard] brings python-dotenv. Without a Telegram token the app uses the console notifier and still runs.
+`--env-file` works because uvicorn[standard] brings python-dotenv. Without a Telegram token the app uses the console notifier and still runs; the start log says which one is active.
 
 When no source is saved in the DB, the backend starts from VIGILO_SOURCE_KIND and VIGILO_SOURCE_URI in .env (default: device 0). A source saved with PUT /api/source wins over .env.
 
@@ -180,7 +182,7 @@ Branch from main: feature/integration. Each step ends with green tests, real dif
 
 1. Baseline (done on feature/integration). Run the backend tests and start the backend; show real output. CI runs pytest -m "not model" -v.
 2. Camera (postponed, see section 7). Use the laptop webcam for now. Later: the RTSP proxy, then document the result in the README.
-3. Frontend wiring (Carol's code, keep her look and structure):
+3. Frontend wiring (done on feature/frontend-wiring; Carol's code, keep her look and structure):
    - api.js: USE_MOCK = false, base URL from import.meta.env.VITE_API_URL with http://localhost:8000 as default, real routes from section 5, load zones and rules from the backend on start;
    - convert coordonate {x, y, width, height} (stage pixels) to normalized rect and back; tip: 'interzisa' to kind: 'forbidden';
    - VisionViewport.jsx: object-contain, live feed from /api/video_feed, keep the offline fallback;
@@ -194,6 +196,8 @@ Branch from main: feature/integration. Each step ends with green tests, real dif
 7. Demo rehearsal (section 10), three times in a row without errors.
 
 ## 10. Demo scenario
+
+Before the demo set VIGILO_COOLDOWN_SECONDS=30 and VIGILO_ESCALATION_SECONDS=30 in .env and restart the backend. Its log must show "notifications: Telegram" and "durations: cooldown 30s, snooze 3600s, escalation 30s, camera offline 30s".
 
 1. Source: the HomeGuard camera over RTSP (or a fallback from section 7) pointed at the classroom door. Red zone "Intrare" drawn around the door. Arming: "armed".
 2. A teammate stands at the door for 15 s: Telegram alert with the photo on the owner's phone, incident in the dashboard, sound.

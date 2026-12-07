@@ -18,6 +18,7 @@ from typing import Any
 import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ValidationError
 
@@ -30,6 +31,7 @@ from .database import (
  UnknownZoneError,
  ZoneRepository,
 )
+from .durations import seconds_from_env
 from .events import EventBus, InProcessEventBus
 from .incidents import (
  DEFAULT_COOLDOWN_SECONDS,
@@ -39,6 +41,7 @@ from .incidents import (
  IncidentManager,
 )
 from .notify import Notifier, TelegramNotifier, attach_incident_notifier, create_notifier
+from .origins import OriginGuard, allowed_hosts_from_env, allowed_origins_from_env
 from .schedule import ArmingController
 from .schemas import (
  ArmingConfig,
@@ -61,6 +64,20 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_DB_PATH = "vigilo.db"
 FPS_WINDOW_SECONDS = 2.0
+
+
+def _configure_logging() -> None:
+ """Show the app's INFO messages: uvicorn configures only its own loggers.
+
+ The root logger is left alone on purpose. At INFO, httpx logs every URL, and the
+ Telegram ones contain the bot token.
+ """
+ app_logger = logging.getLogger(__package__)
+ if not app_logger.handlers:
+     handler = logging.StreamHandler()
+     handler.setFormatter(logging.Formatter("%(levelname)s:     %(name)s: %(message)s"))
+     app_logger.addHandler(handler)
+     app_logger.setLevel(logging.INFO)
 
 
 class RulePatch(BaseModel):
@@ -151,6 +168,15 @@ class PipelineRunner:
      return None
 
  def set_source(self, config: SourceConfig) -> SourceConfig:
+     with self._lock:
+         current = self._source
+         reopening = current is not None and (current.kind, current.uri) == (config.kind, config.uri)
+         if reopening:
+             self._source = None
+     if current is not None and reopening:
+         # A webcam can be opened only once, so the running one is released first.
+         current.close()
+
      new_source = self._source_factory(config)
      with self._lock:
          old_source = self._source
@@ -280,16 +306,24 @@ def create_app(
  notifier: Notifier | None = None,
  snapshot_dir: str | Path | None = None,
  retention_days: float | None = None,
- offline_seconds: float = DEFAULT_CAMERA_OFFLINE_SECONDS,
- cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS,
- snooze_seconds: float = DEFAULT_SNOOZE_SECONDS,
- escalation_seconds: float = DEFAULT_ESCALATION_SECONDS,
  source_factory: Callable[[SourceConfig], VideoSource] = create_video_source,
  tracker_factory: Callable[[], Tracker] = PersonTracker,
  auto_start: bool = True,
 ) -> FastAPI:
  @asynccontextmanager
  async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+     _configure_logging()
+     cooldown_seconds = seconds_from_env("VIGILO_COOLDOWN_SECONDS", DEFAULT_COOLDOWN_SECONDS)
+     snooze_seconds = seconds_from_env("VIGILO_SNOOZE_SECONDS", DEFAULT_SNOOZE_SECONDS)
+     escalation_seconds = seconds_from_env("VIGILO_ESCALATION_SECONDS", DEFAULT_ESCALATION_SECONDS)
+     offline_seconds = seconds_from_env("VIGILO_CAMERA_OFFLINE_SECONDS", DEFAULT_CAMERA_OFFLINE_SECONDS)
+     logger.info(
+         "durations: cooldown %gs, snooze %gs, escalation %gs, camera offline %gs",
+         cooldown_seconds,
+         snooze_seconds,
+         escalation_seconds,
+         offline_seconds,
+     )
      resolved_clock = clock or SystemClock()
      db = Database(db_path or os.environ.get("DATABASE_PATH", DEFAULT_DB_PATH))
      zones = ZoneRepository(db)
@@ -327,7 +361,9 @@ def create_app(
          elif action == "snooze":
              incidents_mgr.snooze(incident_id, now)
 
-     active_notifier = notifier if notifier is not None else create_notifier(on_action=handle_telegram_action)
+     active_notifier = notifier if notifier is not None else create_notifier(
+         on_action=handle_telegram_action, snooze_seconds=snooze_seconds
+     )
      if isinstance(active_notifier, TelegramNotifier):
          active_notifier.set_action_handler(handle_telegram_action)
 
@@ -370,13 +406,10 @@ def create_app(
          db.close()
 
  app = FastAPI(title="Vigilo", lifespan=lifespan)
- app.add_middleware(
-     CORSMiddleware,
-     allow_origins=["*"],
-     allow_credentials=True,
-     allow_methods=["*"],
-     allow_headers=["*"],
- )
+ origins = allowed_origins_from_env()
+ app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["*"], allow_headers=["*"])
+ app.add_middleware(OriginGuard, allowed=origins)
+ app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts_from_env(), www_redirect=False)
 
  @app.get("/api/health")
  def health(request: Request) -> dict[str, Any]:
@@ -566,6 +599,7 @@ def create_app(
              "fps": stats.fps,
              "armed_now": p.arming.is_armed(p.clock.now()),
              "people": stats.people,
+             "snooze_seconds": p.incidents.snooze_seconds,
          }
 
      try:

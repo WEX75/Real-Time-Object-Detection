@@ -1,23 +1,32 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Stage, Layer, Rect, Label, Tag, Text } from 'react-konva';
+import { VIDEO_FEED_URL } from '../api';
+import { STAGE_HEIGHT, STAGE_WIDTH } from '../mapping';
 import { useStore } from '../store';
 
-const LIVE_STREAM_URL = 'http://localhost:8000/api/video_feed';
+const MIN_ZONE_SIZE = 5; // pixels; anything smaller is a click, not a drawing
 const FALLBACK_IMAGE_URL = 'https://images.unsplash.com/photo-1554118811-1e0d58224f24?auto=format&fit=crop&w=640&q=80';
 
 export default function VisionViewport() {
-  const latime = 640;
-  const inaltime = 480;
+  const latime = STAGE_WIDTH;
+  const inaltime = STAGE_HEIGHT;
 
   const zoneDesenate = useStore((state) => state.zoneDesenate);
   const adaugaZona = useStore((state) => state.adaugaZona);
   const stergeZona = useStore((state) => state.stergeZona);
+  const connected = useStore((state) => state.connected);
+  const connectionId = useStore((state) => state.connectionId);
+  const areSemnal = useStore((state) => state.status.fps > 0);
 
   const [deseneaza, setDeseneaza] = useState(false);
   const [dreptunghi, setDreptunghi] = useState(null);
   const [numeZona, setNumeZona] = useState('');
   const [tipZona, setTipZona] = useState('normala'); // 'normala' | 'interzisa'
-  const [folosesteFallback, setFolosesteFallback] = useState(false);
+  const stageRef = useRef(null);
+  const [conexiuneEsuata, setConexiuneEsuata] = useState(null);
+
+  // A new connection gets a new attempt at the live feed.
+  const folosesteFallback = !connected || conexiuneEsuata === connectionId;
 
   const handleMouseDown = (e) => {
     if (dreptunghi !== null) return;
@@ -26,26 +35,37 @@ export default function VisionViewport() {
     setDreptunghi({ x: poz.x, y: poz.y, width: 0, height: 0 });
   };
 
-  const handleMouseMove = (e) => {
-    if (!deseneaza) return;
-    const poz = e.target.getStage().getPointerPosition();
-    setDreptunghi((dreptVechi) => ({
-      ...dreptVechi,
-      width: poz.x - dreptVechi.x,
-      height: poz.y - dreptVechi.y,
-    }));
-  };
+  // The drag is followed on the whole window, so a zone can be pulled right up to the edge of the image.
+  useEffect(() => {
+    if (!deseneaza) return undefined;
 
-  const handleMouseUp = () => {
-    setDeseneaza(false);
-  };
+    const handleMouseMove = (e) => {
+      const cadru = stageRef.current.container().getBoundingClientRect();
+      const x = Math.min(Math.max(e.clientX - cadru.left, 0), latime);
+      const y = Math.min(Math.max(e.clientY - cadru.top, 0), inaltime);
+      setDreptunghi((drept) => ({ ...drept, width: x - drept.x, height: y - drept.y }));
+    };
+    const handleMouseUp = () => {
+      setDeseneaza(false);
+      setDreptunghi((drept) => (
+        Math.abs(drept.width) < MIN_ZONE_SIZE || Math.abs(drept.height) < MIN_ZONE_SIZE ? null : drept
+      ));
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [deseneaza, latime, inaltime]);
 
   const stergeDesen = () => {
     setDreptunghi(null);
   };
 
-  const handleSalveazaZona = () => {
-    if (!dreptunghi || dreptunghi.width === 0 || dreptunghi.height === 0) {
+  const handleSalveazaZona = async () => {
+    if (!dreptunghi) {
       alert("Desenează un dreptunghi (click și trage pe imagine)!");
       return;
     }
@@ -54,22 +74,10 @@ export default function VisionViewport() {
       return;
     }
 
-    const coordonateFinale = {
-      x: dreptunghi.width < 0 ? dreptunghi.x + dreptunghi.width : dreptunghi.x,
-      y: dreptunghi.height < 0 ? dreptunghi.y + dreptunghi.height : dreptunghi.y,
-      width: Math.abs(dreptunghi.width),
-      height: Math.abs(dreptunghi.height)
-    };
-
-    adaugaZona({
-      id: Date.now(),
-      nume: numeZona.trim(),
-      tip: tipZona,
-      coordonate: coordonateFinale
-    });
-
-    setDreptunghi(null);
-    setNumeZona('');
+    if (await adaugaZona({ nume: numeZona.trim(), tip: tipZona, coordonate: dreptunghi })) {
+      setDreptunghi(null);
+      setNumeZona('');
+    }
   };
 
   return (
@@ -79,7 +87,7 @@ export default function VisionViewport() {
       <div className="w-full flex flex-wrap gap-2 justify-between items-center">
         <input 
           type="text" 
-          placeholder="Nume zonă (ex: Casă Marcat)" 
+          placeholder="Nume zonă (ex: Intrare)" 
           value={numeZona}
           onChange={(e) => setNumeZona(e.target.value)}
           className="flex-1 min-w-[160px] bg-slate-900 text-slate-100 placeholder-slate-500 px-3 py-2 rounded-lg border border-slate-600 focus:outline-none focus:border-emerald-400 text-sm"
@@ -90,8 +98,8 @@ export default function VisionViewport() {
           onChange={(e) => setTipZona(e.target.value)}
           className="bg-slate-900 text-slate-100 px-3 py-2 rounded-lg border border-slate-600 focus:outline-none focus:border-emerald-400 text-sm"
         >
-          <option value="normala">🔵 Zonă Normală</option>
-          <option value="interzisa">🔴 Zonă Interzisă (Alarmă)</option>
+          <option value="normala">Zonă Normală</option>
+          <option value="interzisa">Zonă Interzisă</option>
         </select>
 
         <div className="flex gap-2">
@@ -111,29 +119,28 @@ export default function VisionViewport() {
       </div>
 
       {/* Containerul video + canvas */}
-      <div className="relative rounded-lg overflow-hidden border border-slate-600 shadow-inner" style={{ width: latime, height: inaltime }}>
+      <div className="relative box-content rounded-lg overflow-hidden border border-slate-600 shadow-inner" style={{ width: latime, height: inaltime }}>
         <img 
-          src={folosesteFallback ? FALLBACK_IMAGE_URL : LIVE_STREAM_URL}
+          src={folosesteFallback ? FALLBACK_IMAGE_URL : `${VIDEO_FEED_URL}?c=${connectionId}`}
           onError={() => {
-            if (!folosesteFallback) setFolosesteFallback(true);
+            if (!folosesteFallback) setConexiuneEsuata(connectionId);
           }}
           alt="Camera Feed" 
-          className="absolute top-0 left-0 w-full h-full object-cover z-0 select-none"
+          className="absolute top-0 left-0 w-full h-full object-contain z-0 select-none"
         />
         
         <div className="absolute top-2 right-2 z-20 pointer-events-none">
-          <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${folosesteFallback ? 'bg-slate-900/80 text-amber-400 border border-amber-500/30' : 'bg-rose-600 text-white'}`}>
-            {folosesteFallback ? 'Offline • Imagine Test' : '● LIVE'}
+          <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${folosesteFallback || !areSemnal ? 'bg-slate-900/80 text-amber-400 border border-amber-500/30' : 'bg-rose-600 text-white'}`}>
+            {folosesteFallback ? 'Offline • Imagine Test' : areSemnal ? '● LIVE' : 'Fără semnal'}
           </span>
         </div>
 
         <div className="absolute top-0 left-0 z-10 cursor-crosshair">
           <Stage 
+            ref={stageRef}
             width={latime} 
             height={inaltime} 
             onMouseDown={handleMouseDown}
-            onMouseMove={handleMouseMove}
-            onMouseUp={handleMouseUp}
           >
             <Layer>
               {zoneDesenate.map((zona) => {
@@ -152,7 +159,7 @@ export default function VisionViewport() {
                     <Label x={zona.coordonate.x} y={zona.coordonate.y}>
                       <Tag fill="#0f172a" cornerRadius={4} opacity={0.9} />
                       <Text
-                        text={esteInterzisa ? `🔊 ${zona.nume}` : zona.nume}
+                        text={zona.nume}
                         fill={esteInterzisa ? "#fb7185" : "#38bdf8"}
                         fontSize={13}
                         fontStyle="bold"
@@ -182,7 +189,7 @@ export default function VisionViewport() {
       {/* Lista zonelor salvate cu buton de ștergere */}
       <div className="w-full flex flex-wrap items-center justify-between gap-2 pt-1">
         <p className="text-xs text-slate-400">
-          * Zonele roșii declanșează alarmă sonoră la detecție.
+          * O persoană este în zonă când partea de jos a chenarului ei (picioarele) intră în zonă.
         </p>
         {zoneDesenate.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
@@ -197,7 +204,7 @@ export default function VisionViewport() {
                       : 'bg-sky-500/10 text-sky-300 border-sky-500/30'
                   }`}
                 >
-                  {esteInterzisa && '🔊'} {zona.nume}
+                  {zona.nume}
                   <button
                     onClick={() => stergeZona(zona.id)}
                     title="Șterge zona"

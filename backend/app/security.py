@@ -141,35 +141,50 @@ class _LoiterRuleTracker:
 
 
 class _RepeatedEntriesTracker:
- """Counts distinct entries into a zone within `window_seconds`, regardless of track ID."""
+ """Counts outside-to-inside transitions within `window_seconds`, regardless of track ID.
+
+ Presence is followed while disarmed too, so whoever is already inside when the
+ system becomes armed is not an entry.
+ """
 
  def __init__(self, rule: Rule, debounce: float = DEBOUNCE_SECONDS) -> None:
      self.rule = rule
      self._debounce = debounce
-     self._track_states: dict[int, DebouncedCondition] = {}
-     self._untracked_state = DebouncedCondition(grace=debounce)
+     # Keyed by track ID; None stands for people the tracker has not given an ID yet.
+     self._inside: dict[int | None, DebouncedCondition] | None = None
      self._entry_times: deque[float] = deque()
      self._triggered = False
 
+ def _count_new_entries(self, tracks: Sequence[Track], now: float) -> int:
+     first_look = self._inside is None
+     inside = self._inside = self._inside or {}
+     present = {t.track_id for t in tracks}
+
+     for key, cond in list(inside.items()):
+         cond.update(key in present, now)
+         if not cond.active:
+             del inside[key]
+
+     # Someone who vanished less than `debounce` ago while a new ID showed up is the
+     # same person with another ID, not a new entry.
+     just_vanished = [key for key in inside if key not in present]
+     entries = 0
+     for key in present - inside.keys():
+         if just_vanished:
+             del inside[just_vanished.pop()]
+         else:
+             entries += 1
+         inside[key] = DebouncedCondition(grace=self._debounce)
+         inside[key].update(True, now)
+     return 0 if first_look else entries
+
+ def observe_disarmed(self, tracks: Sequence[Track], now: float) -> None:
+     self._count_new_entries(tracks, now)
+     self._entry_times.clear()
+     self._triggered = False
+
  def update(self, zone: Zone, tracks: Sequence[Track], now: float) -> RuleHit | None:
-     present_ids = {t.track_id for t in tracks if t.track_id is not None}
-     all_ids = set(self._track_states.keys()) | present_ids
-
-     for tid in all_ids:
-         cond = self._track_states.setdefault(tid, DebouncedCondition(grace=self._debounce))
-         was_active = cond.active
-         cond.update(tid in present_ids, now)
-         if not was_active and cond.active:
-             self._entry_times.append(now)
-         elif not cond.active:
-             self._track_states.pop(tid, None)
-
-     has_untracked = any(t.track_id is None for t in tracks)
-     if has_untracked or self._untracked_state.active:
-         was_untracked = self._untracked_state.active
-         self._untracked_state.update(has_untracked, now)
-         if not was_untracked and self._untracked_state.active:
-             self._entry_times.append(now)
+     self._entry_times.extend([now] * self._count_new_entries(tracks, now))
 
      window = self.rule.window_seconds or 600.0
      while self._entry_times and now - self._entry_times[0] > window:
@@ -224,30 +239,34 @@ class SecurityEngine:
          self._rebuild_trackers()
 
  def _rebuild_trackers(self) -> None:
-     trackers: dict[str, _ContinuousRuleTracker | _LoiterRuleTracker | _RepeatedEntriesTracker] = {}
-     for rule in self._rules:
-         if rule.type == "loiter":
-             trackers[rule.id] = _LoiterRuleTracker(rule)
-         elif rule.type == "repeated_entries":
-             trackers[rule.id] = _RepeatedEntriesTracker(rule)
-         else:
-             trackers[rule.id] = _ContinuousRuleTracker(rule)
-     self._trackers = trackers
+     self._trackers = {rule.id: self._new_tracker(rule) for rule in self._rules}
+
+ @staticmethod
+ def _new_tracker(rule: Rule) -> _ContinuousRuleTracker | _LoiterRuleTracker | _RepeatedEntriesTracker:
+     if rule.type == "loiter":
+         return _LoiterRuleTracker(rule)
+     if rule.type == "repeated_entries":
+         return _RepeatedEntriesTracker(rule)
+     return _ContinuousRuleTracker(rule)
 
  def update(self, tracks: Sequence[Track], now: float, *, armed: bool) -> list[RuleHit]:
      """Process one frame of tracked people. Returns any rule hits triggered on this frame."""
      with self._lock:
+         person_tracks = [t for t in tracks if t.label.strip().lower() == "person"]
+         per_zone = assign(person_tracks, list(self._zones.values()))
+         self._offline_triggered = False
+
          if not armed:
-             self._rebuild_trackers()
              self._last_frame_at = None
-             self._offline_triggered = False
+             for rule in self._rules:
+                 tracker = self._trackers[rule.id]
+                 if isinstance(tracker, _RepeatedEntriesTracker):
+                     tracker.observe_disarmed(per_zone.get(rule.zone_id, []), now)
+                 else:
+                     self._trackers[rule.id] = self._new_tracker(rule)
              return []
 
          self._last_frame_at = now
-         self._offline_triggered = False
-
-         person_tracks = [t for t in tracks if t.label.strip().lower() == "person"]
-         per_zone = assign(person_tracks, list(self._zones.values()))
 
          hits: list[RuleHit] = []
          for rule in self._rules:

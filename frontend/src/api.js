@@ -1,60 +1,48 @@
-// Schimbă în false când backend-ul FastAPI al lui Duti rulează local
-const USE_MOCK = true;
-const API_BASE_URL = 'http://localhost:8000/api';
+import { zoneToApi } from './mapping';
+
+const BACKEND_URL = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/+$/, '');
+
+export const VIDEO_FEED_URL = `${BACKEND_URL}/api/video_feed`;
+export const EVENTS_URL = `${BACKEND_URL.replace(/^http/, 'ws')}/ws/events`;
+
+// snapshot_url comes from the backend as a path, e.g. /api/incidents/3/snapshot
+export const backendUrl = (path) => `${BACKEND_URL}${path}`;
+
+async function request(path, { method = 'GET', body } = {}) {
+  let response;
+  try {
+    response = await fetch(backendUrl(`/api${path}`), {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new Error('Serverul Vigilo nu răspunde.');
+  }
+  if (!response.ok) {
+    const { detail } = await response.json().catch(() => ({}));
+    const reason = Array.isArray(detail) ? detail.map((item) => item.msg).join('; ') : detail;
+    throw new Error(`Cererea a eșuat (${response.status})${reason ? `: ${reason}` : ''}`);
+  }
+  return response.status === 204 ? null : response.json();
+}
 
 export const apiService = {
-  // Trimite o zonă nouă către backend
-  async salveazaZona(zona) {
-    if (USE_MOCK) {
-      // Simulăm o latență mică de rețea
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      return { status: 'ok', data: zona };
-    }
+  listeazaZone: () => request('/zones'),
+  salveazaZona: (zona) => request('/zones', { method: 'POST', body: zoneToApi(zona) }),
+  stergeZona: (idZona) => request(`/zones/${idZona}`, { method: 'DELETE' }),
 
-    const response = await fetch(`${API_BASE_URL}/zones`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(zona),
-    });
-    if (!response.ok) throw new Error('Eroare la salvarea zonei pe server');
-    return response.json();
-  },
+  listeazaReguli: () => request('/rules'),
+  salveazaRegula: (regula) => request('/rules', { method: 'POST', body: regula }),
+  stergeRegula: (idRegula) => request(`/rules/${idRegula}`, { method: 'DELETE' }),
 
-  // Șterge o zonă de pe backend
-  async stergeZona(idZona) {
-    if (USE_MOCK) return { status: 'deleted', id: idZona };
+  getArming: () => request('/arming'),
+  saveArming: (arming) => request('/arming', { method: 'PUT', body: arming }),
 
-    const response = await fetch(`${API_BASE_URL}/zones/${idZona}`, {
-      method: 'DELETE',
-    });
-    if (!response.ok) throw new Error('Eroare la ștergerea zonei');
-    return response.json();
-  },
+  getSource: () => request('/source'),
+  saveSource: (source) => request('/source', { method: 'PUT', body: source }),
 
-  // Trimite o regulă nouă către backend
-  async salveazaRegula(regula) {
-    if (USE_MOCK) {
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      return { status: 'ok', data: regula };
-    }
-
-    const response = await fetch(`${API_BASE_URL}/rules`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(regula),
-    });
-    if (!response.ok) throw new Error('Eroare la salvarea regulii pe server');
-    return response.json();
-  },
-
-  // Șterge o regulă de pe backend
-  async stergeRegula(idRegula) {
-    if (USE_MOCK) return { status: 'deleted', id: idRegula };
-
-    const response = await fetch(`${API_BASE_URL}/rules/${idRegula}`, {
-      method: 'DELETE',
-    });
-    if (!response.ok) throw new Error('Eroare la ștergerea regulii');
-    return response.json();
-  }
+  listIncidents: (limit) => request(`/incidents?limit=${limit}`),
+  // action: 'ack' | 'false_alarm' | 'snooze'
+  resolveIncident: (id, action) => request(`/incidents/${id}/${action}`, { method: 'POST' }),
 };
