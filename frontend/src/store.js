@@ -4,7 +4,7 @@ import { connectEvents } from './events';
 import { isNewHighIncident, MAX_INCIDENTS, mergeIncidents, zoneFromApi } from './mapping';
 import { deblocheazaSunetul, redaAlarmaSonora } from './soundAlert';
 
-const OFFLINE_STATUS = { fps: 0, people: 0, armed_now: false };
+const OFFLINE_STATUS = { fps: 0, people: 0, armed_now: false, snooze_seconds: 3600 };
 
 export const useStore = create((set, get) => {
   // Runs a backend action; on failure shows the message and returns false, so forms keep their input.

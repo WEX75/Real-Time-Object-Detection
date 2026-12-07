@@ -37,7 +37,7 @@ class IncidentManager:
      self._bus = bus
      self._snapshots = snapshots
      self._cooldown_seconds = cooldown_seconds
-     self._snooze_seconds = snooze_seconds
+     self.snooze_seconds = snooze_seconds
      self._escalation_seconds = escalation_seconds
 
      self._lock = threading.Lock()
@@ -132,7 +132,7 @@ class IncidentManager:
          self._opened_ts.pop(incident_id, None)
 
          if snooze:
-             self._snoozed_until[current.zone_id] = now + self._snooze_seconds
+             self._snoozed_until[current.zone_id] = now + self.snooze_seconds
          else:
              for rule_type in current.rule_types:
                  self._cooldown_until[current.zone_id, rule_type] = now + self._cooldown_seconds

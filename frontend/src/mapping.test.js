@@ -5,6 +5,7 @@ import {
   whyNoAlerts,
   countIncidents,
   describeRule,
+  formatDuration,
   isNewHighIncident,
   mergeIncidents,
   zoneFromApi,
@@ -109,4 +110,8 @@ test('the page explains why no alert can fire', () => {
   assert.match(whyNoAlerts([rule], { mode: 'disarmed', schedule }, false), /dezarmat/);
   assert.match(whyNoAlerts([rule], { mode: 'schedule', schedule }, false), /22:00/);
   assert.equal(whyNoAlerts([rule], { mode: 'schedule', schedule }, true), null);
+});
+
+test('durations are worded like the Telegram button', () => {
+  assert.deepEqual([3600, 7200, 1800, 45, 90].map(formatDuration), ['1 oră', '2 h', '30 min', '45 s', '90 s']);
 });

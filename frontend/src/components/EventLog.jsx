@@ -1,6 +1,6 @@
 import React from 'react';
 import { backendUrl } from '../api';
-import { describeRule, ruleLabel, whyNoAlerts } from '../mapping';
+import { describeRule, formatDuration, ruleLabel, whyNoAlerts } from '../mapping';
 import { redaAlarmaSonora } from '../soundAlert';
 import { useStore } from '../store';
 
@@ -13,10 +13,10 @@ const STATUS_LABELS = {
 };
 
 // Same actions and wording as the Telegram buttons.
-const ACTIONS = [
+const actionsFor = (snoozeSeconds) => [
   { action: 'ack', label: 'Mă ocup' },
   { action: 'false_alarm', label: 'Alarmă falsă' },
-  { action: 'snooze', label: 'Ignoră 1 oră' },
+  { action: 'snooze', label: `Ignoră ${formatDuration(snoozeSeconds)}` },
 ];
 
 const formatTime = (isoDate) => new Date(isoDate).toLocaleString('ro-RO', {
@@ -25,6 +25,7 @@ const formatTime = (isoDate) => new Date(isoDate).toLocaleString('ro-RO', {
 
 function IncidentItem({ incident }) {
   const resolveIncident = useStore((state) => state.resolveIncident);
+  const snoozeSeconds = useStore((state) => state.status.snooze_seconds);
   const critica = incident.severity === 'high';
   const activ = incident.status === 'open' || incident.status === 'escalated';
   const snapshotUrl = incident.snapshot_url && backendUrl(incident.snapshot_url);
@@ -66,7 +67,7 @@ function IncidentItem({ incident }) {
       </div>
       {activ && (
         <div className="flex gap-1.5 mt-2">
-          {ACTIONS.map(({ action, label }) => (
+          {actionsFor(snoozeSeconds).map(({ action, label }) => (
             <button
               key={action}
               onClick={() => resolveIncident(incident.id, action)}

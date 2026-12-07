@@ -19,6 +19,14 @@ export const RULE_FIELDS = {
   window_seconds: { label: 'Interval (secunde)', min: 1 },
 };
 
+// Same wording as format_duration_ro in the backend, used by the Telegram button.
+export function formatDuration(seconds) {
+  if (seconds === 3600) return '1 oră';
+  if (seconds && seconds % 3600 === 0) return `${seconds / 3600} h`;
+  if (seconds >= 120 && seconds % 60 === 0) return `${seconds / 60} min`;
+  return `${seconds} s`;
+}
+
 export function ruleLabel(type) {
   if (type === 'camera_offline') return 'Cameră offline';
   return RULE_TYPES[type]?.label ?? type;

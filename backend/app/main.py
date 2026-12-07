@@ -30,6 +30,7 @@ from .database import (
  UnknownZoneError,
  ZoneRepository,
 )
+from .durations import seconds_from_env
 from .events import EventBus, InProcessEventBus
 from .incidents import (
  DEFAULT_COOLDOWN_SECONDS,
@@ -304,10 +305,6 @@ def create_app(
  notifier: Notifier | None = None,
  snapshot_dir: str | Path | None = None,
  retention_days: float | None = None,
- offline_seconds: float = DEFAULT_CAMERA_OFFLINE_SECONDS,
- cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS,
- snooze_seconds: float = DEFAULT_SNOOZE_SECONDS,
- escalation_seconds: float = DEFAULT_ESCALATION_SECONDS,
  source_factory: Callable[[SourceConfig], VideoSource] = create_video_source,
  tracker_factory: Callable[[], Tracker] = PersonTracker,
  auto_start: bool = True,
@@ -315,6 +312,17 @@ def create_app(
  @asynccontextmanager
  async def lifespan(app: FastAPI) -> AsyncIterator[None]:
      _configure_logging()
+     cooldown_seconds = seconds_from_env("VIGILO_COOLDOWN_SECONDS", DEFAULT_COOLDOWN_SECONDS)
+     snooze_seconds = seconds_from_env("VIGILO_SNOOZE_SECONDS", DEFAULT_SNOOZE_SECONDS)
+     escalation_seconds = seconds_from_env("VIGILO_ESCALATION_SECONDS", DEFAULT_ESCALATION_SECONDS)
+     offline_seconds = seconds_from_env("VIGILO_CAMERA_OFFLINE_SECONDS", DEFAULT_CAMERA_OFFLINE_SECONDS)
+     logger.info(
+         "durations: cooldown %gs, snooze %gs, escalation %gs, camera offline %gs",
+         cooldown_seconds,
+         snooze_seconds,
+         escalation_seconds,
+         offline_seconds,
+     )
      resolved_clock = clock or SystemClock()
      db = Database(db_path or os.environ.get("DATABASE_PATH", DEFAULT_DB_PATH))
      zones = ZoneRepository(db)
@@ -352,7 +360,9 @@ def create_app(
          elif action == "snooze":
              incidents_mgr.snooze(incident_id, now)
 
-     active_notifier = notifier if notifier is not None else create_notifier(on_action=handle_telegram_action)
+     active_notifier = notifier if notifier is not None else create_notifier(
+         on_action=handle_telegram_action, snooze_seconds=snooze_seconds
+     )
      if isinstance(active_notifier, TelegramNotifier):
          active_notifier.set_action_handler(handle_telegram_action)
 
@@ -587,6 +597,7 @@ def create_app(
              "fps": stats.fps,
              "armed_now": p.arming.is_armed(p.clock.now()),
              "people": stats.people,
+             "snooze_seconds": p.incidents.snooze_seconds,
          }
 
      try:
