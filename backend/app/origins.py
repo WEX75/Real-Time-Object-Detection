@@ -1,4 +1,4 @@
-"""Browser origins allowed to use the API, which has no authentication of its own."""
+"""Browser origins and host names allowed to use the API, which has no authentication of its own."""
 
 from __future__ import annotations
 
@@ -10,12 +10,26 @@ from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 DEFAULT_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
+DEFAULT_HOSTS = "localhost,127.0.0.1"
+
+
+def _list_from_env(name: str, default: str) -> list[str]:
+    raw = os.environ.get(name, "").strip() or default
+    return [item.strip() for item in raw.split(",") if item.strip()]
 
 
 def allowed_origins_from_env() -> list[str]:
     """Comma-separated VIGILO_CORS_ORIGINS, default: the local frontend."""
-    raw = os.environ.get("VIGILO_CORS_ORIGINS", "").strip() or DEFAULT_ORIGINS
-    return [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
+    return [origin.rstrip("/") for origin in _list_from_env("VIGILO_CORS_ORIGINS", DEFAULT_ORIGINS)]
+
+
+def allowed_hosts_from_env() -> list[str]:
+    """Comma-separated VIGILO_ALLOWED_HOSTS, without ports, default: this computer only.
+
+    Stops DNS rebinding: a foreign site whose name is made to point at 127.0.0.1 reaches
+    the API as same-origin, without an Origin header, but still with its own Host.
+    """
+    return _list_from_env("VIGILO_ALLOWED_HOSTS", DEFAULT_HOSTS)
 
 
 class OriginGuard:

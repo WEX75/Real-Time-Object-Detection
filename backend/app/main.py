@@ -18,6 +18,7 @@ from typing import Any
 import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ValidationError
 
@@ -40,7 +41,7 @@ from .incidents import (
  IncidentManager,
 )
 from .notify import Notifier, TelegramNotifier, attach_incident_notifier, create_notifier
-from .origins import OriginGuard, allowed_origins_from_env
+from .origins import OriginGuard, allowed_hosts_from_env, allowed_origins_from_env
 from .schedule import ArmingController
 from .schemas import (
  ArmingConfig,
@@ -408,6 +409,7 @@ def create_app(
  origins = allowed_origins_from_env()
  app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["*"], allow_headers=["*"])
  app.add_middleware(OriginGuard, allowed=origins)
+ app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts_from_env(), www_redirect=False)
 
  @app.get("/api/health")
  def health(request: Request) -> dict[str, Any]:
