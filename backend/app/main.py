@@ -151,6 +151,15 @@ class PipelineRunner:
      return None
 
  def set_source(self, config: SourceConfig) -> SourceConfig:
+     with self._lock:
+         current = self._source
+         reopening = current is not None and (current.kind, current.uri) == (config.kind, config.uri)
+         if reopening:
+             self._source = None
+     if current is not None and reopening:
+         # A webcam can be opened only once, so the running one is released first.
+         current.close()
+
      new_source = self._source_factory(config)
      with self._lock:
          old_source = self._source

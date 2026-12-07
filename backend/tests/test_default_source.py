@@ -113,3 +113,36 @@ def test_rtsp_reconnect_log_has_no_credentials(caplog: pytest.LogCaptureFixture)
  assert source.read() is None
  assert "disconnected" in caplog.text
  assert "secret" not in caplog.text
+
+
+def test_saving_the_running_source_again_releases_the_camera_first(tmp_path: Path) -> None:
+ in_use: set[str] = set()
+
+ class ExclusiveSource(FakeSource):
+     """Like a V4L2 webcam: a second open fails while the first one is still held."""
+
+     kind = "device"
+
+     def __init__(self, config: SourceConfig) -> None:
+         busy = config.uri in in_use
+         super().__init__([] if busy else [np.zeros((480, 640, 3), dtype=np.uint8)], uri=config.uri)
+         in_use.add(config.uri)
+
+     def close(self) -> None:
+         super().close()
+         in_use.discard(self.uri)
+
+ app = create_app(
+     tracker=FakeTracker(),
+     db_path=tmp_path / "vigilo.db",
+     clock=FakeClock(),
+     notifier=FakeNotifier(),
+     snapshot_dir=tmp_path / "snaps",
+     source_factory=ExclusiveSource,
+     auto_start=False,
+ )
+ with TestClient(app) as client:
+     assert app.state.pipeline.step_once() is True
+     app.state.pipeline.start = lambda: None
+     assert client.put("/api/source", json={"kind": "device", "uri": "0"}).status_code == 200
+     assert app.state.pipeline.step_once() is True

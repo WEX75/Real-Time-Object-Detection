@@ -47,7 +47,7 @@ This is a Fundamentele Ingineriei Software (FIS) course project at FMI, Universi
 
 | Area | State |
 | --- | --- |
-| backend/ | Done by Andrei (PR #1, 28 Nov). FastAPI, sqlite3 repositories, security engine, incidents, snapshots, Telegram notifier, video sources, person tracker, MJPEG feed, WebSocket. 14 modules, about 3,700 lines with tests. pytest -m "not model": 81 passed, 1 deselected (the deselected one loads the real model). |
+| backend/ | Done by Andrei (PR #1, 28 Nov). FastAPI, sqlite3 repositories, security engine, incidents, snapshots, Telegram notifier, video sources, person tracker, MJPEG feed, WebSocket. 14 modules, about 3,700 lines with tests. pytest -m "not model": 82 passed, 1 deselected (the deselected one loads the real model). |
 | backend/app/ | main.py (create_app + lifespan, routes), schemas.py, video.py (RtspSource, FileSource, DeviceSource, FakeSource), tracker.py (yolo11n + ByteTrack, lazy import), zones.py, schedule.py, security.py, incidents.py, snapshots.py, notify.py, events.py, database.py, clock.py. |
 | docs/ | ADR-001, ADR-002 (Konva + Zustand), ADR-003 (security pivot, server-side video, sqlite3, Telegram). Existing ADRs are in Romanian; new ADRs may be Romanian too, to match. Next one is ADR-004. |
 | frontend/ | React 18 + Vite + Tailwind (dark) + Konva + Zustand, by Carol. Looks good, keep it. Still not connected to the backend: src/api.js has USE_MOCK = true, EventLog.jsx generates random fake alerts, zones are rectangles in 640x480 stage pixels with tip: 'normala' \| 'interzisa', the viewport uses object-cover, and the UI contains emoji. |
