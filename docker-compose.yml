@@ -1,33 +1,36 @@
 services:
   backend:
- build: ./backend
- ports:
-   - "8000:8000"
- volumes:
-   - ./backend:/app
-   - model_cache:/root/.cache
-   - vigilo_snapshots:/app/snapshots
- env_file:
-   - path: .env
-     required: false
- environment:
-   PYTHONUNBUFFERED: "1"
-   DATABASE_PATH: /app/vigilo.db
-   SNAPSHOT_DIR: /app/snapshots
- restart: unless-stopped
+    build: ./backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app
+      - model_cache:/root/.cache
+      - vigilo_snapshots:/app/snapshots
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PYTHONUNBUFFERED: "1"
+      DATABASE_PATH: /app/vigilo.db
+      SNAPSHOT_DIR: /app/snapshots
+    # Linux only: uncomment to give the container the laptop webcam.
+    # devices:
+    #   - /dev/video0:/dev/video0
+    restart: unless-stopped
 
   frontend:
- build: ./frontend
- ports:
-   - "5173:5173"
- volumes:
-   - ./frontend:/app
-   - /app/node_modules
- environment:
-   VITE_BACKEND_URL: http://backend:8000
- depends_on:
-   - backend
- restart: unless-stopped
+    build: ./frontend
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    environment:
+      VITE_BACKEND_URL: http://backend:8000
+    depends_on:
+      - backend
+    restart: unless-stopped
 
 volumes:
   model_cache:
