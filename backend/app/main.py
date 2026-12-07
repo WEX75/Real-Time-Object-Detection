@@ -39,6 +39,7 @@ from .incidents import (
  IncidentManager,
 )
 from .notify import Notifier, TelegramNotifier, attach_incident_notifier, create_notifier
+from .origins import OriginGuard, allowed_origins_from_env
 from .schedule import ArmingController
 from .schemas import (
  ArmingConfig,
@@ -379,13 +380,9 @@ def create_app(
          db.close()
 
  app = FastAPI(title="Vigilo", lifespan=lifespan)
- app.add_middleware(
-     CORSMiddleware,
-     allow_origins=["*"],
-     allow_credentials=True,
-     allow_methods=["*"],
-     allow_headers=["*"],
- )
+ origins = allowed_origins_from_env()
+ app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["*"], allow_headers=["*"])
+ app.add_middleware(OriginGuard, allowed=origins)
 
  @app.get("/api/health")
  def health(request: Request) -> dict[str, Any]:
