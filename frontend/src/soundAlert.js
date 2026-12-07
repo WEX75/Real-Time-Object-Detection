@@ -1,16 +1,19 @@
 let audioCtx = null;
 
+// Call it from a click: until then the browser keeps audio suspended.
+export async function deblocheazaSunetul() {
+  if (!audioCtx) {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new AudioContext();
+  }
+  if (audioCtx.state === 'suspended') {
+    await audioCtx.resume();
+  }
+}
+
 export async function redaAlarmaSonora() {
   try {
-    if (!audioCtx) {
-      const AudioContext = window.AudioContext || window.webkitAudioContext;
-      audioCtx = new AudioContext();
-    }
-
-    // Așteptăm ca browserul să deblocheze redarea audio
-    if (audioCtx.state === 'suspended') {
-      await audioCtx.resume();
-    }
+    await deblocheazaSunetul();
 
     const acum = audioCtx.currentTime;
 
