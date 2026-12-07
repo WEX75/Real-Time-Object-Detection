@@ -53,7 +53,7 @@ This is a Fundamentele Ingineriei Software (FIS) course project at FMI, Universi
 | frontend/ | React 18 + Vite + Tailwind (dark) + Konva + Zustand, by Carol. Looks good, keep it. Connected to the backend: api.js (REST), events.js (WebSocket with reconnect), store.js (Zustand), mapping.js (pure conversions: 640x480 stage pixels to normalized rect, tip to kind, rule form to API body), tested with npm test (node --test, no extra dependency). Panels: viewport and zones, source, arming, rules, incidents. The dev server listens only on 127.0.0.1. |
 | .env.example | TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_ESCALATION_CHAT_ID, VIGILO_CONF, VIGILO_SOURCE_KIND, VIGILO_SOURCE_URI, SNAPSHOT_RETENTION_DAYS, VIGILO_CORS_ORIGINS. .env is in .gitignore. |
 | docker-compose.yml | backend on 8000 (with env_file: .env, model cache and snapshot volumes), frontend on 5173, both published only on 127.0.0.1 because the API has no authentication. The webcam mapping /dev/video0:/dev/video0 is a commented example for Linux. |
-| .github/workflows/ci.yml | Runs pytest -m "not model" -v and npm run build. |
+| .github/workflows/ci.yml | Runs pytest -m "not model" -v, npm test and npm run build. |
 | .claude/settings.json | Already added. Turns off AI attribution in commits and pull requests. |
 | README.md | Outdated: still describes the old browser-webcam object detection. |
 | eval/ | Does not exist yet. |
