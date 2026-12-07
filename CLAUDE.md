@@ -43,20 +43,21 @@ This is a Fundamentele Ingineriei Software (FIS) course project at FMI, Universi
 - No Raspberry Pi or dedicated hardware. Runs on a PC or laptop in the shop, or any server.
 - No YOLO-World / open vocabulary. yolo11n.pt with the person class is enough and faster.
 
-## 3. Repository state (main at 53b8184, 7 December 2026)
+## 3. Repository state (main, 7 December 2026)
 
 | Area | State |
 | --- | --- |
-| backend/ | Done by Andrei (PR #1, 28 Nov). FastAPI, sqlite3 repositories, security engine, incidents, snapshots, Telegram notifier, video sources, person tracker, MJPEG feed, WebSocket. 14 modules, about 3,700 lines with tests. pytest -m "not model": 67 passed, 1 deselected (the deselected one loads the real model). |
+| backend/ | Done by Andrei (PR #1, 28 Nov). FastAPI, sqlite3 repositories, security engine, incidents, snapshots, Telegram notifier, video sources, person tracker, MJPEG feed, WebSocket. 14 modules, about 3,700 lines with tests. pytest -m "not model": 81 passed, 1 deselected (the deselected one loads the real model). |
 | backend/app/ | main.py (create_app + lifespan, routes), schemas.py, video.py (RtspSource, FileSource, DeviceSource, FakeSource), tracker.py (yolo11n + ByteTrack, lazy import), zones.py, schedule.py, security.py, incidents.py, snapshots.py, notify.py, events.py, database.py, clock.py. |
 | docs/ | ADR-001, ADR-002 (Konva + Zustand), ADR-003 (security pivot, server-side video, sqlite3, Telegram). Existing ADRs are in Romanian; new ADRs may be Romanian too, to match. Next one is ADR-004. |
 | frontend/ | React 18 + Vite + Tailwind (dark) + Konva + Zustand, by Carol. Looks good, keep it. Still not connected to the backend: src/api.js has USE_MOCK = true, EventLog.jsx generates random fake alerts, zones are rectangles in 640x480 stage pixels with tip: 'normala' \| 'interzisa', the viewport uses object-cover, and the UI contains emoji. |
-| .env.example | TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_ESCALATION_CHAT_ID, VIGILO_CONF, SNAPSHOT_RETENTION_DAYS. .env is in .gitignore. |
-| docker-compose.yml | backend on 8000 (with env_file: .env, model cache and snapshot volumes), frontend on 5173. No camera device mapping. |
-| .github/workflows/ci.yml | Runs pytest -v (should be pytest -m "not model" -v) and npm run build. |
+| .env.example | TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_ESCALATION_CHAT_ID, VIGILO_CONF, VIGILO_SOURCE_KIND, VIGILO_SOURCE_URI, SNAPSHOT_RETENTION_DAYS. .env is in .gitignore. |
+| docker-compose.yml | backend on 8000 (with env_file: .env, model cache and snapshot volumes), frontend on 5173, both published only on 127.0.0.1 because the API has no authentication. The webcam mapping /dev/video0:/dev/video0 is a commented example for Linux. |
+| .github/workflows/ci.yml | Runs pytest -m "not model" -v and npm run build. |
+| .claude/settings.json | Already added. Turns off AI attribution in commits and pull requests. |
 | README.md | Outdated: still describes the old browser-webcam object detection. |
 | eval/ | Does not exist yet. |
-| Branches | feature/vigilo (old cafe version, superseded), feature/backend and feature/security-engine (already merged into main). |
+| Branches | Only main exists on the remote. The old feature branches were merged or superseded and deleted. |
 
 ## 4. Architecture (as built)
 
@@ -93,8 +94,8 @@ REST, all under /api:
 
 | Method | Route | Purpose |
 | --- | --- | --- |
-| GET | /api/health | {"status", "source", "detector", "fps", "armed_now"} |
-| GET / PUT | /api/source | {"kind": "rtsp" \| "file" \| "device", "uri": "..."}; saved in the DB and reopened on restart |
+| GET | /api/health | {"status", "source", "detector", "fps", "infer_ms", "armed_now"}; fps is the number of frames processed per second, averaged over the last 2 seconds |
+| GET / PUT | /api/source | {"kind": "rtsp" \| "file" \| "device", "uri": "..."}; saved in the DB and reopened on restart; GET masks user:password@ in the uri |
 | GET | /api/video_feed | MJPEG multipart/x-mixed-replace, 640x480 |
 | GET / POST | /api/zones | {"name", "kind": "normal" \| "forbidden", "rect": [x, y, w, h]} normalized |
 | DELETE | /api/zones/{id} | delete a zone and its rules |
@@ -125,13 +126,22 @@ Shared behavior: 1 s debounce, aggregation of rules into one open incident per z
 
 What is known (shop listing): 2K outdoor Wi-Fi camera, 2.4 GHz Wi-Fi and one RJ-45 Ethernet port, power 5 V 1 A, H.265/H.264, microSD, phone app "Homeguardlive". It is a network (IP) camera, not a USB webcam: its cable is power only, video cannot come through USB.
 
-What is not known: whether this model exposes RTSP and on which path. Its documentation does not mention RTSP or ONVIF. A community list (iSpyConnect) shows older HomeGuard models (HGWOB751, HGWOB851, HGWOB852, HGWIP711 and others) using an RTSP path /live/ch0; the HGWOB-256 is not on that list. Treat RTSP support as unverified until tested.
+Status: postponed. Until we come back to it, the source is the laptop's built-in webcam (`{"kind": "device", "uri": "0"}`), with the backend running natively on Ubuntu, not in Docker.
 
-Plan to connect it:
+What we found by testing it:
+
+- Port 554 is open.
+- The paths `/live/ch0` and `/live/ch1` answer 401 to DESCRIBE, so RTSP exists and asks for credentials.
+- The credentials come from "Local account" in the phone app. The username is not admin.
+- The camera never answers OPTIONS, the first request an RTSP client sends, so ffmpeg and OpenCV hang while connecting.
+
+Possible later fix: a small local RTSP proxy that answers OPTIONS itself and forwards everything else to the camera.
+
+Original plan, on hold (probing with cv2.VideoCapture hangs on this camera because of OPTIONS):
 
 1. Put the camera and the laptop on the same network. Find the camera IP (router's DHCP client list, or the device info screen in the app).
 2. Write backend/scripts/probe_camera.py (no new dependencies): given an IP and optional user/password, check which TCP ports are open among 554, 8554, 80, 8080, 8081, 8000, 34567, then try a list of candidate RTSP URLs with cv2.VideoCapture (FFmpeg backend), e.g. `rtsp://user:pass@IP:554/live/ch0`, `/live/ch1`, `/11`, `/12`, `/stream1`, `/stream2`, `/onvif1`, `/h264`, `/cam/realmonitor?channel=1&subtype=1`, and print which one returns a frame and its resolution. Never print or log the password.
-3. If one works: prefer the low-resolution sub-stream (fewer CPU cycles, enough for person detection), then `PUT /api/source {"kind": "rtsp", "uri": "..."}`. Credentials live only in .env (e.g. VIGILO_RTSP_URL), never in git.
+3. If one works: prefer the low-resolution sub-stream (fewer CPU cycles, enough for person detection), then `PUT /api/source {"kind": "rtsp", "uri": "..."}`. Credentials live only in .env (VIGILO_SOURCE_KIND=rtsp and VIGILO_SOURCE_URI), never in git.
 4. If none works, say so plainly. Fallbacks for the demo, in order: the laptop's own webcam (`{"kind": "device", "uri": "0"}`), a phone running an "IP Webcam" style app (RTSP), or a recorded video file (`{"kind": "file", ...}`). Do not spend more than one session fighting the camera.
 5. H.265 streams decode with the FFmpeg bundled in opencv-python-headless; if decoding fails, switch the camera to H.264 in its app.
 
@@ -139,7 +149,7 @@ Docker note: on Linux a USB webcam needs `devices: ["/dev/video0:/dev/video0"]` 
 
 ## 8. Running it
 
-Backend, Linux/macOS (Python 3.10 to 3.12; on 3.13 the pinned numpy has no wheel):
+Backend, Linux/macOS (Python 3.10 to 3.12; on 3.13 the pinned numpy has no wheel). If python3 is newer, create the venv with python3.12:
 
 ```bash
 cd backend
@@ -156,6 +166,8 @@ Windows (PowerShell): same, with `py -3.10 -m venv .venv` and `.\.venv\Scripts\A
 
 `--env-file` works because uvicorn[standard] brings python-dotenv. Without a Telegram token the app uses the console notifier and still runs.
 
+When no source is saved in the DB, the backend starts from VIGILO_SOURCE_KIND and VIGILO_SOURCE_URI in .env (default: device 0). A source saved with PUT /api/source wins over .env.
+
 Check: `curl localhost:8000/api/health`. Set a source: `curl -X PUT localhost:8000/api/source -H 'content-type: application/json' -d '{"kind":"device","uri":"0"}'`.
 
 Frontend: `cd frontend && npm install --legacy-peer-deps && npm run dev`, then http://localhost:5173.
@@ -166,8 +178,8 @@ Docker: `docker compose up --build`.
 
 Branch from main: feature/integration. Each step ends with green tests, real diff, commit.
 
-1. Baseline. Run the backend tests and start the backend; show real output. Fix CI to pytest -m "not model" -v. Add .claude/settings.json with {"attribution": {"commit": "", "pr": ""}}.
-2. Camera. Section 7: probe_camera.py, find the RTSP URL or fall back, document the result in the README.
+1. Baseline (done on feature/integration). Run the backend tests and start the backend; show real output. CI runs pytest -m "not model" -v.
+2. Camera (postponed, see section 7). Use the laptop webcam for now. Later: the RTSP proxy, then document the result in the README.
 3. Frontend wiring (Carol's code, keep her look and structure):
    - api.js: USE_MOCK = false, base URL from import.meta.env.VITE_API_URL with http://localhost:8000 as default, real routes from section 5, load zones and rules from the backend on start;
    - convert coordonate {x, y, width, height} (stage pixels) to normalized rect and back; tip: 'interzisa' to kind: 'forbidden';

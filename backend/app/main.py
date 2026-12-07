@@ -8,6 +8,7 @@ import os
 import queue
 import threading
 import time
+from collections import deque
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -54,11 +55,12 @@ from .schemas import (
 from .security import DEFAULT_CAMERA_OFFLINE_SECONDS, SecurityEngine
 from .snapshots import SnapshotStore
 from .tracker import FRAME_HEIGHT, FRAME_WIDTH, PersonTracker, Tracker, annotate_frame, encode_jpeg, letterbox_640x480
-from .video import VideoSource, create_video_source
+from .video import VideoSource, create_video_source, mask_credentials, source_config_from_env
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_DB_PATH = "vigilo.db"
+FPS_WINDOW_SECONDS = 2.0
 
 
 class RulePatch(BaseModel):
@@ -77,6 +79,7 @@ class RulePatch(BaseModel):
 @dataclass
 class RuntimeStats:
  fps: float = 0.0
+ infer_ms: float = 0.0
  people: int = 0
  latest_jpeg: bytes | None = None
 
@@ -124,6 +127,7 @@ class PipelineRunner:
      self._source: VideoSource | None = source
      self._tracker: Tracker | None = tracker
      self._stats = RuntimeStats()
+     self._frame_times: deque[float] = deque()
      self._last_cleanup_at: float | None = None
 
      self._stop_event = threading.Event()
@@ -137,12 +141,13 @@ class PipelineRunner:
      return "yolo11n-bytetrack"
 
  def get_source_config(self) -> SourceConfig | None:
+     """Current source for API responses, with camera credentials masked."""
      saved = self.settings.get_source()
      if saved is not None:
-         return saved
+         return SourceConfig(kind=saved.kind, uri=mask_credentials(saved.uri))
      with self._lock:
          if self._source is not None and self._source.kind in ("rtsp", "file", "device"):
-             return SourceConfig(kind=self._source.kind, uri=self._source.uri)  # type: ignore[arg-type]
+             return SourceConfig(kind=self._source.kind, uri=mask_credentials(self._source.uri))  # type: ignore[arg-type]
      return None
 
  def set_source(self, config: SourceConfig) -> SourceConfig:
@@ -158,10 +163,18 @@ class PipelineRunner:
  def reload_engine(self) -> None:
      self.engine.configure(self.zones.list_all(), self.rules.list_all())
 
+ def _drop_old_frame_times(self) -> None:
+     now = self.clock.now()
+     while self._frame_times and now - self._frame_times[0] >= FPS_WINDOW_SECONDS:
+         self._frame_times.popleft()
+
  def get_stats(self) -> RuntimeStats:
      with self._lock:
+         # Dropped on read too, so fps falls to 0 when frames stop coming.
+         self._drop_old_frame_times()
          return RuntimeStats(
-             fps=self._stats.fps,
+             fps=round(len(self._frame_times) / FPS_WINDOW_SECONDS, 1),
+             infer_ms=self._stats.infer_ms,
              people=self._stats.people,
              latest_jpeg=self._stats.latest_jpeg,
          )
@@ -196,18 +209,21 @@ class PipelineRunner:
          self.incidents.check_escalations(now)
          return False
 
-     start_t = time.perf_counter()
      tracker = self._ensure_tracker()
      boxed = letterbox_640x480(frame)
+     infer_start = time.perf_counter()
      tracks = tracker.track(boxed)
+     infer_ms = (time.perf_counter() - infer_start) * 1000.0
      annotated = annotate_frame(boxed, tracks)
      jpeg = encode_jpeg(annotated)
-     elapsed = max(1e-6, time.perf_counter() - start_t)
 
      people_count = sum(1 for t in tracks if t.label.strip().lower() == "person")
      with self._lock:
-         inst_fps = min(60.0, 1.0 / elapsed)
-         self._stats.fps = round(inst_fps if self._stats.fps == 0.0 else (0.8 * self._stats.fps + 0.2 * inst_fps), 1)
+         self._frame_times.append(self.clock.now())
+         self._drop_old_frame_times()
+         self._stats.infer_ms = round(
+             infer_ms if self._stats.infer_ms == 0.0 else (0.8 * self._stats.infer_ms + 0.2 * infer_ms), 1
+         )
          self._stats.people = people_count
          self._stats.latest_jpeg = jpeg
 
@@ -296,12 +312,11 @@ def create_app(
 
      active_source = source
      if active_source is None:
-         saved_source = settings.get_source()
-         if saved_source is not None:
-             try:
-                 active_source = source_factory(saved_source)
-             except Exception:
-                 logger.exception("failed to open saved video source %s", saved_source)
+         try:
+             active_source = source_factory(settings.get_source() or source_config_from_env())
+         except Exception:
+             # The URI may hold camera credentials, so it is not logged.
+             logger.exception("failed to open the initial video source")
 
      def handle_telegram_action(action: str, incident_id: int) -> None:
          now = resolved_clock.now()
@@ -373,6 +388,7 @@ def create_app(
          "source": src.model_dump() if src is not None else None,
          "detector": p.tracker_name,
          "fps": stats.fps,
+         "infer_ms": stats.infer_ms,
          "armed_now": p.arming.is_armed(p.clock.now()),
      }
 

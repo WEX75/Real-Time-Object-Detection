@@ -3,18 +3,25 @@
 from __future__ import annotations
 
 import logging
+import os
+import re
 import time
 from collections.abc import Callable, Iterable
-from typing import Any, Protocol
+from typing import Any, Protocol, get_args
 
 import cv2
 import numpy as np
 
-from .schemas import SourceConfig
+from .schemas import SourceConfig, SourceKind
 
 logger = logging.getLogger(__name__)
 
 CaptureFactory = Callable[[Any], Any]
+
+
+def mask_credentials(uri: str) -> str:
+ """Hide `user:password@` in a URL, so it can be logged or returned by the API."""
+ return re.sub(r"^([a-zA-Z][\w+.-]*://).*@", r"\1***@", uri)
 
 
 class VideoSource(Protocol):
@@ -83,7 +90,7 @@ class RtspSource(_OpenCvSource):
          if ok and frame is not None:
              return frame
 
-     logger.warning("RTSP stream %s disconnected; attempting reconnect", self.uri)
+     logger.warning("RTSP stream %s disconnected; attempting reconnect", mask_credentials(self.uri))
      if self._reconnect_delay > 0:
          time.sleep(self._reconnect_delay)
      self._reopen()
@@ -190,3 +197,18 @@ def create_video_source(
  if config.kind == "device":
      return DeviceSource(config.uri, capture_factory=capture_factory)
  raise ValueError(f"unsupported video source kind: {config.kind!r}")
+
+
+def source_config_from_env() -> SourceConfig:
+ """Source used when none is saved: VIGILO_SOURCE_KIND / VIGILO_SOURCE_URI, default device 0."""
+ kind = os.environ.get("VIGILO_SOURCE_KIND", "").strip() or "device"
+ uri = os.environ.get("VIGILO_SOURCE_URI", "").strip()
+ if kind not in get_args(SourceKind):
+     raise ValueError(f"VIGILO_SOURCE_KIND must be one of {', '.join(get_args(SourceKind))}, got {kind!r}")
+ if not uri:
+     if kind != "device":
+         raise ValueError(f"VIGILO_SOURCE_URI is required when VIGILO_SOURCE_KIND is {kind!r}")
+     uri = "0"
+ if kind == "device" and not uri.isdecimal():
+     raise ValueError("VIGILO_SOURCE_URI must be a device number when VIGILO_SOURCE_KIND is 'device'")
+ return SourceConfig(kind=kind, uri=uri)  # type: ignore[arg-type]
